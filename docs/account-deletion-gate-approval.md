@@ -1,5 +1,7 @@
 # PR #7 — Freigabepaket für die erste Datenbankschutz-Migration
 
+> Historischer Planungsstand. Die [Produktionshistorie](migrationshistorie.md) enthält die tatsächlich ausgeführten Dateiversionen und die getrennten Freigaben für Kontolöschung und Versand.
+
 Vorbereitet am 9. November 2026. **NICHT ausgeführt, keine Freigabe erteilt.**
 Maßgeblich ist der [gesamte Auslieferungsplan](account-deletion-hostinger-rollout.md).
 Die bevorzugte [gemeinsame Freigabe A + B](account-deletion-joint-release-approval.md)

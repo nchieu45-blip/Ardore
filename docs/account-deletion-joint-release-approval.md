@@ -1,5 +1,7 @@
 # PR #7 — Gemeinsame Freigabe für Schutzmigration und Anschlussauslieferung
 
+> Historischer Planungsstand. Die [Produktionshistorie](migrationshistorie.md) enthält die tatsächlich ausgeführten Dateiversionen und die getrennten Freigaben für Kontolöschung und Versand.
+
 Vorbereitet am 9. November 2026. **Nur Vorbereitung; nicht zur Ausführung freigegeben.**
 
 ## Ergebnis der Zugangs- und Backup-Prüfung

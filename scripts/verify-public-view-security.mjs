@@ -3,8 +3,8 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
-const migration = readFileSync(new URL('../supabase/migrations/20261019131618_scope_public_view_projections.sql', import.meta.url), 'utf8')
-const deletion = readFileSync(new URL('../supabase/migrations/20261018120029_guard_account_storage_deletion.sql', import.meta.url), 'utf8')
+const migration = readFileSync(new URL('../supabase/migrations/20261113172800_scope_public_view_projections.sql', import.meta.url), 'utf8')
+const deletion = readFileSync(new URL('../supabase/migrations/20261113172746_guard_account_storage_deletion.sql', import.meta.url), 'utf8')
 
 test('both pending migrations bound lock waits and statement execution transaction-locally', () => {
   for (const sql of [migration, deletion]) {
