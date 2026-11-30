@@ -1,7 +1,5 @@
--- APPLY LAST, only with separate production approval after the new application,
--- provider-key retirement and ambiguous provider/email work are verified.
--- This is not a substitute for those operational checks. Never batch-push the
--- pending migrations: the release gate must be installed FIRST and stay closed.
+-- Apply by separate approval after the provider and production preflight.
+-- Enable account deletion while leaving notification dispatch paused.
 BEGIN;
 SET LOCAL lock_timeout = '5s';
 SET LOCAL statement_timeout = '30s';
@@ -73,10 +71,15 @@ BEGIN
     RAISE EXCEPTION 'Release switch permissions are unsafe';
   END IF;
   UPDATE private.account_deletion_release
-    SET enabled=true, notification_dispatch_paused=false
+    SET enabled=true
     WHERE singleton AND NOT enabled AND notification_dispatch_paused;
   GET DIAGNOSTICS changed=ROW_COUNT;
-  IF changed<>1 THEN RAISE EXCEPTION 'Expected exactly one closed release switch'; END IF;
+  IF changed<>1 OR NOT EXISTS (
+    SELECT 1 FROM private.account_deletion_release
+    WHERE singleton AND enabled AND notification_dispatch_paused
+  ) THEN
+    RAISE EXCEPTION 'Expected deletion enabled with notification dispatch still paused';
+  END IF;
 END;
 $$;
 COMMIT;

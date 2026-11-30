@@ -1,5 +1,7 @@
 # View boundaries and deletion concurrency — pending release review
 
+> Historical plan. The [production migration history](migrationshistorie.md) records the executed versions and the separate releases for deletion and notification delivery.
+
 Prepared on `codex/safe-account-deletion`, extending draft PR #7. Nothing in
 this work authorizes production migration, merge or deployment.
 

@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
-const sql = readFileSync(new URL('../supabase/migrations/20261023090520_account_deletion_write_barrier.sql', import.meta.url), 'utf8')
+const sql = readFileSync(new URL('../supabase/migrations/20261113172826_account_deletion_write_barrier.sql', import.meta.url), 'utf8')
 
 test('write barrier migration is bounded, additive and never rewrites Auth/Storage/customer data', () => {
   assert.match(sql, /BEGIN;\s*SET LOCAL lock_timeout = '5s';\s*SET LOCAL statement_timeout = '30s';/)

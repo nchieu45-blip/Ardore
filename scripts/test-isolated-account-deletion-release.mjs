@@ -45,8 +45,8 @@ function load(source, modules) {
   return mod.exports
 }
 const source = path => readFileSync(join(repo, path), 'utf8')
-const repairFiles = ['20261018120029_guard_account_storage_deletion.sql',
-  '20261019131618_scope_public_view_projections.sql', '20261023090520_account_deletion_write_barrier.sql']
+const repairFiles = ['20261113172746_guard_account_storage_deletion.sql',
+  '20261113172800_scope_public_view_projections.sql', '20261113172826_account_deletion_write_barrier.sql']
 
 try {
   const original = inspect(dbContainer)
@@ -157,7 +157,7 @@ try {
   record('actual_legacy_coach_is_paused_before_simulated_email_acceptance')
 
   stage='gate_lock_timeout'
-  const gate=source('supabase/migrations/20261029005756_account_deletion_release_gate.sql')
+  const gate=source('supabase/migrations/20261110114243_account_deletion_release_gate.sql')
   sql(`ALTER ROLE authenticator IN DATABASE ${database} SET pgrst.db_pre_request='public.existing_security_hook';`)
   const existingHook=spawnSync('docker',sqlArgs(database),{input:'SET ROLE postgres;\n'+gate,encoding:'utf8',timeout:35000})
   assert.notEqual(existingHook.status,0)
@@ -247,75 +247,22 @@ try {
   assert.equal(providerCalls,0);assert.equal(sql("SELECT to_regclass('private.account_deletion_barriers') IS NULL;"),'t')
   record('new_application_with_closed_gate_stops_before_barrier_and_provider')
 
-  const activation=source('supabase/migrations/20261029014533_enable_account_deletion_protocol.sql')
+  const activation=source('supabase/migrations/20261113220023_enable_account_deletion_keep_notifications_paused.sql')
   const earlyActivation=spawnSync('docker',sqlArgs(database),{input:'SET ROLE postgres;\n'+activation,encoding:'utf8',timeout:35000})
   assert.notEqual(earlyActivation.status,0)
   assert.equal(sql('SELECT NOT enabled AND notification_dispatch_paused FROM private.account_deletion_release;'),'t')
   record('activation_refuses_missing_repairs_without_resuming_deletion_or_notification_claims')
 
-  if (process.argv.includes('--notification-resume')) {
-    stage='notification_only_resume'
-    const resume=source('supabase/migrations/20261110115655_resume_notification_dispatch_only.sql')
-    const course=result(await currentApp.from('video_classes').insert({creator_id:profile.id,title:'LOCAL resume',schedule_type:'once',starts_at:new Date(Date.now()+80*3600000).toISOString(),duration_minutes:30,max_participants:9,price_cents:0,active:true}).select('*').single())
-    result(await currentApp.rpc('ensure_group_class_occurrence',{p_class_id:course.id,p_occurrence_start:course.starts_at}))
-    const fixtures=[
-      ['coaching_email_deliveries',`booking_kind,booking_id,event_kind,event_version,recipient_id,recipient_role,details`, `'individual','${legacyBooking.id}','cancellation',0,'${stale.id}','customer','{}'`],
-      ['group_reminder_deliveries',`video_class_id,occurrence_start,recipient_id,recipient_role,payload`,`'${course.id}','${course.starts_at}','${stale.id}','participant','{}'`],
-      ['session_notification_deliveries',`booking_id,recipient_id,type,channel,occurrence,payload`,`'${legacyBooking.id}','${stale.id}','session_reminder','email',now(),'{}'`],
-    ]
-    for(const [table,columns,values] of fixtures) for(const state of ['held','pending','processing']) {
-      const id=randomUUID()
-      sql(`INSERT INTO public.${table}(id,${columns},state,first_attempt_at,lease_token,lease_until) VALUES('${id}',${values},'${state}',now(),gen_random_uuid(),now()+interval '5 minutes');`)
-      const denied=spawnSync('docker',sqlArgs(database),{input:'SET ROLE postgres;\n'+resume,encoding:'utf8',timeout:35000})
-      assert.notEqual(denied.status,0)
-      assert.equal(sql('SELECT NOT enabled AND notification_dispatch_paused FROM private.account_deletion_release;'),'t')
-      sql(`DELETE FROM public.${table} WHERE id='${id}';`)
-    }
-    record('notification_resume_atomically_rejects_held_processing_and_attempted_pending_in_each_journal')
-    sql('SET ROLE postgres;\n'+resume)
-    assert.equal(sql('SELECT NOT enabled AND NOT notification_dispatch_paused FROM private.account_deletion_release;'),'t')
-    assert.equal(result(await modern.rpc('account_deletion_release_ready')),false)
-    for(const [name,args] of [
-      ['claim_coaching_email',{p_id:randomUUID(),p_payload:{},p_token:randomUUID()}],
-      ['claim_group_reminder',groupClaim],
-      ['claim_current_group_reminder',{...groupClaim,p_expected_start:groupClaim.p_occurrence}],
-      ['claim_session_notification',{p_booking_id:randomUUID(),p_recipient_id:randomUUID(),p_type:'session_reminder',p_channel:'email',p_occurrence:groupClaim.p_occurrence,p_payload:{},p_token:randomUUID()}],
-    ]) {assert.notEqual((await currentApp.rpc(name,args)).error?.code,'PT503');assert.equal((await anonymous.rpc(name,args)).error?.code,'42501')}
-    assert.equal((await legacy.from('profiles').select('id').limit(0)).status,503)
-    await assert.rejects(deleteAccountSafely({service:modern,userId:clean.id,getProvider:providerForbidden}),e=>e.status===503)
-    record('notification_only_resume_reopens_four_service_claims_while_browser_and_legacy_and_account_deletion_remain_blocked')
-    sql('SET ROLE postgres;\n'+resume)
-    assert.equal(sql('SELECT NOT enabled AND NOT notification_dispatch_paused FROM private.account_deletion_release;'),'t')
-    record('notification_resume_repeat_is_idempotent_without_journal_rewrites')
-    const noticeBuyer=await user('notification-only')
-    const notice=result(await currentApp.from('bookings').insert({creator_id:profile.id,buyer_id:noticeBuyer.id,
-      scheduled_at:new Date(Date.now()+96*3600000).toISOString(),duration_minutes:30,status:'confirmed',
-      price_cents:0,payment_status:'not_required',buyer_email:noticeBuyer.email,buyer_name:'LOCAL resume recipient'}).select('id').single())
-    result(await currentApp.from('bookings').update({status:'cancelled'}).eq('id',notice.id))
-    const accepted=new Map();let attempts=0,lostResponse=true
-    const worker=load(source('src/lib/coaching-emails.ts'),{
-      'node:crypto':{randomUUID},'@/lib/supabase/server':{createServiceClient:async()=>currentApp},
-      '@/lib/app-url':{appOrigin:()=> 'http://127.0.0.1:3011'},
-      '@/lib/email/templates':{coachingUpdateHtml:()=>'<p>LOCAL notice</p>',coachingUpdateText:()=> 'LOCAL notice'},
-      '@/lib/email':{FROM:'local@example.invalid',sendEmail:async(payload,options)=>{
-        attempts++;const frozen=JSON.stringify(payload);const key=options.idempotencyKey
-        if(accepted.has(key))assert.equal(accepted.get(key),frozen);else accepted.set(key,frozen)
-        if(lostResponse){lostResponse=false;throw new Error('Simulated accepted response lost')}
-        return {id:key}
-      }},
+  const resume=source('supabase/migrations/20261113221252_resume_notifications_keep_account_deletion_enabled.sql')
+  function expectResumeRejected(message) {
+    const attempt = spawnSync('docker',sqlArgs(database),{
+      input: "SET ROLE postgres;\n\\set VERBOSITY default\n"+resume, encoding:'utf8', timeout:35000,
     })
-    await Promise.all([worker.runCoachingEmails(notice.id),worker.runCoachingEmails(notice.id)])
-    assert.equal((await worker.runCoachingEmails(notice.id)).failed,0)
-    const before=attempts
-    await worker.runCoachingEmails(notice.id);await worker.runCoachingEmails(notice.id)
-    assert.equal(attempts,before);assert.equal(accepted.size,2);assert.ok(attempts>=3)
-    const deliveries=result(await currentApp.from('coaching_email_deliveries').select('state').eq('booking_id',notice.id))
-    assert.equal(deliveries.length,2);assert.ok(deliveries.every(row=>row.state==='sent'))
-    assert.equal(result(await modern.rpc('account_deletion_release_ready')),false)
-    record('resumed_real_db_worker_retries_lost_provider_response_and_parallel_calls_without_duplicate_customer_or_coach_notice')
-    sql('UPDATE private.account_deletion_release SET notification_dispatch_paused=true WHERE singleton;')
+    assert.equal(attempt.status,3)
+    assert.ok(attempt.stderr.includes(message), 'Resume must reject the expected precondition')
   }
-
+  expectResumeRejected('Expected account deletion enabled and notification dispatch paused')
+  assert.equal(sql('SELECT NOT enabled AND notification_dispatch_paused FROM private.account_deletion_release;'),'t')
   stage='apply_exact_pending_repairs_under_closed_gate'
   for(const file of repairFiles)sql('SET ROLE postgres;\n'+source('supabase/migrations/'+file))
   sql("NOTIFY pgrst,'reload schema';")
@@ -326,14 +273,68 @@ try {
   }
   assert.equal(result(await modern.rpc('account_deletion_release_ready')),false)
   record('all_three_unchanged_repairs_apply_after_the_closed_gate_and_do_not_reopen_deletion')
-  stage='enable_only_local_gate';sql('SET ROLE postgres;\n'+activation)
-  assert.equal(sql('SELECT enabled AND NOT notification_dispatch_paused FROM private.account_deletion_release;'),'t')
-  record('exact_separate_activation_migration_checks_prerequisites_and_resumes_the_new_protocol')
-  if (process.argv.includes('--notification-resume')) {
-    sql('SET ROLE postgres;\n'+source('supabase/migrations/20261110115655_resume_notification_dispatch_only.sql'))
-    assert.equal(sql('SELECT enabled AND NOT notification_dispatch_paused FROM private.account_deletion_release;'),'t')
-    record('notification_resume_is_a_noop_after_an_already_fully_activated_install')
+  stage='enable_deletion_keep_dispatch_paused';sql('SET ROLE postgres;\n'+activation)
+  assert.equal(sql('SELECT enabled AND notification_dispatch_paused FROM private.account_deletion_release;'),'t')
+  assert.equal(result(await modern.rpc('account_deletion_release_ready')),true)
+  assert.equal((await modern.rpc('claim_group_reminder',groupClaim)).error?.code,'PT503')
+  record('activation_enables_deletion_and_keeps_notification_claims_paused')
+  stage='resume_notifications_with_deletion_enabled'
+  const course=result(await currentApp.from('video_classes').insert({creator_id:profile.id,title:'LOCAL resume',schedule_type:'once',starts_at:new Date(Date.now()+80*3600000).toISOString(),duration_minutes:30,max_participants:9,price_cents:0,active:true}).select('*').single())
+  result(await currentApp.rpc('ensure_group_class_occurrence',{p_class_id:course.id,p_occurrence_start:course.starts_at}))
+  const fixtures=[
+    ['coaching_email_deliveries',`booking_kind,booking_id,event_kind,event_version,recipient_id,recipient_role,details`, `'individual','${legacyBooking.id}','cancellation',0,'${stale.id}','customer','{}'`],
+    ['group_reminder_deliveries',`video_class_id,occurrence_start,recipient_id,recipient_role,payload`,`'${course.id}','${course.starts_at}','${stale.id}','participant','{}'`],
+    ['session_notification_deliveries',`booking_id,recipient_id,type,channel,occurrence,payload`,`'${legacyBooking.id}','${stale.id}','session_reminder','email',now(),'{}'`],
+  ]
+  for(const [table,columns,values] of fixtures) for(const state of ['held','pending','processing']) {
+    const id=randomUUID()
+    sql(`INSERT INTO public.${table}(id,${columns},state,first_attempt_at,lease_token,lease_until) VALUES('${id}',${values},'${state}',now(),gen_random_uuid(),now()+interval '5 minutes');`)
+    expectResumeRejected('Unresolved notification attempts require provider reconciliation')
+    assert.equal(sql('SELECT enabled AND notification_dispatch_paused FROM private.account_deletion_release;'),'t')
+    sql(`DELETE FROM public.${table} WHERE id='${id}';`)
   }
+  record('notification_resume_atomically_rejects_held_processing_and_attempted_pending_in_each_journal')
+  sql('SET ROLE postgres;\n'+resume)
+  assert.equal(sql('SELECT enabled AND NOT notification_dispatch_paused FROM private.account_deletion_release;'),'t')
+  assert.equal(result(await modern.rpc('account_deletion_release_ready')),true)
+  for(const [name,args] of [
+    ['claim_coaching_email',{p_id:randomUUID(),p_payload:{},p_token:randomUUID()}],
+    ['claim_group_reminder',groupClaim],
+    ['claim_current_group_reminder',{...groupClaim,p_expected_start:groupClaim.p_occurrence}],
+    ['claim_session_notification',{p_booking_id:randomUUID(),p_recipient_id:randomUUID(),p_type:'session_reminder',p_channel:'email',p_occurrence:groupClaim.p_occurrence,p_payload:{},p_token:randomUUID()}],
+  ]) {assert.notEqual((await currentApp.rpc(name,args)).error?.code,'PT503');assert.equal((await anonymous.rpc(name,args)).error?.code,'42501')}
+  assert.equal((await legacy.from('profiles').select('id').limit(0)).status,503)
+  record('resume_reopens_four_service_claims_while_browser_and_legacy_remain_blocked')
+  expectResumeRejected('Expected account deletion enabled and notification dispatch paused')
+  assert.equal(sql('SELECT enabled AND NOT notification_dispatch_paused FROM private.account_deletion_release;'),'t')
+  record('repeated_resume_rejects_already_open_dispatch_and_preserves_final_state')
+  const noticeBuyer=await user('notification-only')
+  const notice=result(await currentApp.from('bookings').insert({creator_id:profile.id,buyer_id:noticeBuyer.id,
+    scheduled_at:new Date(Date.now()+96*3600000).toISOString(),duration_minutes:30,status:'confirmed',
+    price_cents:0,payment_status:'not_required',buyer_email:noticeBuyer.email,buyer_name:'LOCAL resume recipient'}).select('id').single())
+  result(await currentApp.from('bookings').update({status:'cancelled'}).eq('id',notice.id))
+  const accepted=new Map();let attempts=0,lostResponse=true
+  const worker=load(source('src/lib/coaching-emails.ts'),{
+    'node:crypto':{randomUUID},'@/lib/supabase/server':{createServiceClient:async()=>currentApp},
+    '@/lib/app-url':{appOrigin:()=> 'http://127.0.0.1:3011'},
+    '@/lib/email/templates':{coachingUpdateHtml:()=>'<p>LOCAL notice</p>',coachingUpdateText:()=> 'LOCAL notice'},
+    '@/lib/email':{FROM:'local@example.invalid',sendEmail:async(payload,options)=>{
+      attempts++;const frozen=JSON.stringify(payload);const key=options.idempotencyKey
+      if(accepted.has(key))assert.equal(accepted.get(key),frozen);else accepted.set(key,frozen)
+      if(lostResponse){lostResponse=false;throw new Error('Simulated accepted response lost')}
+      return {id:key}
+    }},
+  })
+  await Promise.all([worker.runCoachingEmails(notice.id),worker.runCoachingEmails(notice.id)])
+  assert.equal((await worker.runCoachingEmails(notice.id)).failed,0)
+  const before=attempts
+  await worker.runCoachingEmails(notice.id);await worker.runCoachingEmails(notice.id)
+  assert.equal(attempts,before);assert.equal(accepted.size,2);assert.ok(attempts>=3)
+  const deliveries=result(await currentApp.from('coaching_email_deliveries').select('state').eq('booking_id',notice.id))
+  assert.equal(deliveries.length,2);assert.ok(deliveries.every(row=>row.state==='sent'))
+  assert.equal(result(await modern.rpc('account_deletion_release_ready')),true)
+  record('resumed_real_db_worker_retries_lost_provider_response_and_parallel_calls_without_duplicate_customer_or_coach_notice')
+
   await assert.rejects(deleteAccountSafely({service:legacy,userId:clean.id,getProvider:providerForbidden}),e=>e.status===503)
   assert.equal(providerCalls,0)
   record('unmarked_service_client_cannot_start_the_new_deletion_protocol')
@@ -388,6 +389,23 @@ try {
   assert.equal(await new Promise(r=>child.on('close',r)),0,'Full isolated integration suite failed')
   const integration=JSON.parse(readFileSync(join(root,'integration.json'),'utf8'));assert.equal(integration.blockers.length,0)
   record('existing_full_group_stripe_fault_email_and_write_race_suite_passes_with_release_gate_active')
+  stage='subscription_checkout_and_private_offers'
+  sql('SET ROLE postgres;\n'+source('supabase/migrations/20261114130017_guard_subscription_checkouts.sql'))
+  sql('SET ROLE postgres;\n'+source('supabase/migrations/20261116195229_private_disabled_coaching_offers.sql'))
+  const viewer = await user('offer-viewer')
+  const offer = result(await currentApp.from('coaching_offers').upsert({creator_id:profile.id,is_enabled:false},{onConflict:'creator_id'}).select('id').single())
+  const slot = result(await currentApp.from('availability_slots').insert({creator_id:profile.id,day_of_week:1,start_time:'09:00',end_time:'10:00'}).select('id').single())
+  const exception = result(await currentApp.from('date_overrides').insert({creator_id:profile.id,date:'2099-02-01',type:'unavailable'}).select('id').single())
+  for (const enabled of [false,true]) {
+    result(await currentApp.from('coaching_offers').update({is_enabled:enabled}).eq('id',offer.id))
+    for (const [table,row] of [['coaching_offers',offer],['availability_slots',slot],['date_overrides',exception]]) {
+      for (const client of [coach.client,viewer.client,anonymous]) {
+        const rows = result(await client.from(table).select('id').eq('id',row.id))
+        assert.deepEqual(rows,(client===coach.client || enabled) ? [{id:row.id}] : [],table)
+      }
+    }
+  }
+  record('offer_slots_and_overrides_follow_owner_and_public_visibility')
   assert.equal(sql('SELECT count(*) FROM auth.users;','postgres'),originalUsers)
   record('original_local_database_and_its_three_auth_fixtures_are_unchanged')
   writeFileSync(join(root,'report.json'),JSON.stringify({checks,fullIntegrationChecks:integration.results.length,productionAccess:false,realStripeCalls:false,realEmails:false,limitation:'Accepted historical Stripe/Resend effects require reconciliation and retirement of old provider credentials before production reopening.'},null,2)+'\n',{mode:0o600})
