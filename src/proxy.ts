@@ -3,6 +3,19 @@ import { NextResponse, type NextRequest } from 'next/server'
 import { appOrigin } from '@/lib/app-url'
 import { isLaunchPaused } from '@/lib/launch-pause'
 
+function isExistingCustomerAction(path: string, method: string): boolean {
+  const read = method === 'GET' || method === 'HEAD'
+
+  if (/^\/api\/products\/[^/]+\/download$/.test(path)) return read
+  if (/^\/api\/subscriptions\/[^/]+\/cancel$/.test(path)) return read || method === 'POST'
+
+  return method === 'POST' && (
+    path === '/api/account/delete' ||
+    path === '/api/messages' ||
+    path === '/api/chat-last-read'
+  )
+}
+
 export async function proxy(request: NextRequest) {
   // Config-level redirects in Next.js discard the configured response headers.
   if (request.headers.get('host')?.split(':')[0].toLowerCase() === 'ardore-health.com') {
@@ -15,7 +28,9 @@ export async function proxy(request: NextRequest) {
   const path = request.nextUrl.pathname
   if (isLaunchPaused() && path !== '/api/webhooks/stripe' && !path.startsWith('/api/cron/')) {
     const headers = { 'Cache-Control': 'private, no-store' }
-    if (path.startsWith('/api/') || !['GET', 'HEAD'].includes(request.method)) {
+    // Exceptions still go through session refresh and their route-level checks.
+    const blocked = path.startsWith('/api/') || !['GET', 'HEAD'].includes(request.method)
+    if (blocked && !isExistingCustomerAction(path, request.method)) {
       return new NextResponse('Der öffentliche Betrieb pausiert.', { status: 503, headers })
     }
   }
