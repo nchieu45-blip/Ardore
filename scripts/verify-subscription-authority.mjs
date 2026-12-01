@@ -37,6 +37,10 @@ function subscriptionFixture({ price = 25, active = true, discountCreatorId = cr
   const registrations = []
   const notified = []
   const readinessChecks = []
+  const readiness = connectReadinessFixture({ onCheck(database, coach) {
+    assert.equal(database, service); readinessChecks.push(coach)
+    if (readinessFailure) throw new readiness.ConnectReadinessError(readinessFailure.code, readinessFailure.status)
+  } })
   const tier = {
     id: tierId, creator_id: creatorId, name: 'Coach-controlled offer',
     price_monthly: price, is_active: active, stripe_price_id: 'price_untrusted_cache', creator: null,
@@ -118,12 +122,11 @@ function subscriptionFixture({ price = 25, active = true, discountCreatorId = cr
     } },
     '@/lib/app-url': { appOrigin: () => 'https://www.ardore-health.com' },
     '@/lib/subscription-entitlement': entitlement,
-    '@/lib/stripe/connect-readiness': connectReadinessFixture({ failure: readinessFailure, onCheck(database, coach) {
-      assert.equal(database, service); readinessChecks.push(coach)
-    } }),
+    '@/lib/stripe/connect-readiness': readiness,
   })
   return {
     writes, checkouts, checkoutOptions, orders, registrations, notified, readinessChecks,
+    setReadinessFailure(failure) { readinessFailure = failure },
     setSessionStatus(status) { session.status = status },
     run: input => route.POST(new Request('https://www.ardore-health.com/api/stripe/subscription', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -153,6 +156,7 @@ test('paid subscription freezes the coach price and settlement owner without aut
   assert.deepEqual(state.readinessChecks, [creatorId])
   assert.deepEqual(state.checkouts[0].subscription_data, {
     metadata: { ardore_order_id: 'synthetic-order', tier_id: tierId, buyer_id: buyerId, creator_id: creatorId },
+    invoice_settings: { issuer: { type: 'account', account: 'acct_syntheticReady' } },
   })
   assert.equal(state.orders.length, 1)
   assert.equal(state.orders[0].gross_cents, 2500)
@@ -231,6 +235,17 @@ test('ambiguous binding failure retries the same immutable Stripe request', asyn
   assert.equal(state.orders.length, 1)
   assert.deepEqual(state.checkoutOptions[0], state.checkoutOptions[1])
   assert.deepEqual(state.checkouts[0], state.checkouts[1])
+})
+
+test('an open subscription Checkout cannot be reopened after recipient eligibility is lost', async () => {
+  const state = subscriptionFixture()
+  assert.equal((await state.run({})).status, 200)
+  state.setReadinessFailure({ code: 'connect_account_not_ready', status: 409 })
+  const retry = await state.run({})
+  assert.equal(retry.status, 409)
+  assert.equal((await retry.json()).url, undefined)
+  assert.equal(state.checkouts.length, 1)
+  assert.deepEqual(state.readinessChecks, [creatorId, creatorId])
 })
 
 test('an existing paid or pending subscription cannot start a new checkout', async () => {
