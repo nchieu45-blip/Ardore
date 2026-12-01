@@ -66,11 +66,11 @@ export async function inspectConnectAccount(
   let account: Stripe.Account
   let v2Account: Stripe.V2.Core.Account
   try {
-    // Accounts v2 supplies the mode; the interoperable v1 view supplies the
-    // current charges/payouts flags used by Ardore's destination-charge model.
+    // The v1 transfers flag can be active even when the v2 recipient
+    // configuration required for separate transfers is missing.
     ;[account, v2Account] = await Promise.all([
       provider.accounts.retrieve(accountId),
-      provider.v2.core.accounts.retrieve(accountId),
+      provider.v2.core.accounts.retrieve(accountId, { include: ['configuration.recipient'] }),
     ])
   } catch {
     throw new ConnectReadinessError('connect_provider_unavailable', 503)
@@ -85,7 +85,10 @@ export async function inspectConnectAccount(
   }
   return {
     creatorId, accountId, livemode: v2Account.livemode, account, v2Account,
-    ready: !v2Account.closed && isPayoutReadyAccount(account, creatorId),
+    ready: !v2Account.closed
+      && isPayoutReadyAccount(account, creatorId)
+      && v2Account.applied_configurations.includes('recipient')
+      && v2Account.configuration?.recipient?.capabilities?.stripe_balance?.stripe_transfers?.status === 'active',
   }
 }
 
