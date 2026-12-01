@@ -137,12 +137,22 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: 'Rabatt konnte nicht geprüft werden.' }, { status: 503 })
   }
   let accountId: string | null = null
+  let sandboxSellerName: string | null = null
   let livemode = configuredStripeLivemode()
   if (finalTotalCents > 0) {
     try {
       const readiness = await requirePayoutReadyCoach(service, creatorIds[0])
       accountId = readiness.accountId
       livemode = readiness.livemode
+      if (!livemode) {
+        const profile = readiness.account.business_profile
+        const sellerName = profile?.name?.trim() || readiness.v2Account.display_name?.trim()
+        const address = profile?.support_address
+        if (!sellerName || !address?.line1?.trim() || !address.city || !address.postal_code || !address.country) {
+          throw new ConnectReadinessError('connect_account_not_ready')
+        }
+        sandboxSellerName = sellerName
+      }
     } catch (error) {
       if (reservation) await releaseDiscount(service, reservation.id)
       if (error instanceof ConnectReadinessError) return NextResponse.json({ error: error.message }, { status: error.status })
@@ -161,6 +171,7 @@ export async function POST(req: NextRequest) {
       grossCents: finalTotalCents,
       livemode,
       reference: {
+        ...(sandboxSellerName ? { coachIsStripeMerchant: true } : {}),
         ...(reservation ? { discountRedemptionId: reservation.id } : {}),
         items: productIds.map((productId, index) => ({
           productId, amountCents: finalLineItems[index].price_data.unit_amount,
@@ -183,7 +194,13 @@ export async function POST(req: NextRequest) {
   try {
     const session = await stripe.checkout.sessions.create({
       mode: 'payment',
-      ...(!livemode && accountId ? { invoice_creation: { enabled: true, invoice_data: { issuer: { type: 'account', account: accountId } } } } : {}),
+      ...(!livemode && accountId && sandboxSellerName ? {
+        billing_address_collection: 'required' as const,
+        customer_creation: 'always' as const,
+        branding_settings: { display_name: sandboxSellerName },
+        custom_text: { submit: { message: `Du kaufst bei ${sandboxSellerName}. Ardore vermittelt den Kauf.` } },
+        invoice_creation: { enabled: true, invoice_data: { issuer: { type: 'account', account: accountId } } },
+      } : {}),
       payment_method_types: ['card'],
       locale: 'de',
       customer_email: user.email,
@@ -194,6 +211,7 @@ export async function POST(req: NextRequest) {
       cancel_url: `${appUrl}/buyer/library?checkout=cancel`,
       ...(finalTotalCents > 0 ? { payment_intent_data: {
         metadata,
+        ...(!livemode && accountId ? { on_behalf_of: accountId } : {}),
         transfer_group: `ardore-order-${order.id}`,
       } } : {}),
     }, { idempotencyKey: `ardore-order-checkout-${order.id}-v1` })

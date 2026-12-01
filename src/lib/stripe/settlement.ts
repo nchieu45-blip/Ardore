@@ -147,6 +147,10 @@ async function capturedPayment(order: SettlementOrder, paymentIntentId: string, 
       && intent.metadata.creator_id === order.creator_id && intent.amount_received === order.gross_cents, 'payment_order_mismatch')
   }
   const charge = await provider.charges.retrieve(chargeId)
+  if (order.kind === 'products' && order.reference.coachIsStripeMerchant === true) {
+    assert(order.account_id && idOf(intent.on_behalf_of) === order.account_id
+      && idOf(charge.on_behalf_of) === order.account_id, 'product_merchant_mismatch')
+  }
   assert(charge.id === chargeId && idOf(charge.payment_intent) === intent.id && charge.paid && charge.captured
     && charge.livemode === order.stripe_livemode && charge.currency === 'eur' && charge.amount_captured > 0
     && charge.amount_captured === intent.amount_received && charge.amount_captured === intent.amount

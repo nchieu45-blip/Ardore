@@ -32,7 +32,7 @@ const makeDiscount = creatorId => ({
   target_product_id: null, target_tier_id: null,
 })
 
-function productFixture(products, discount = null, readinessFailure = null, owned = [], ownershipError = null, failure = null) {
+function productFixture(products, discount = null, readinessFailure = null, owned = [], ownershipError = null, failure = null, supportAddress) {
   const releases = []
   const sessions = []
   const sessionOptions = []
@@ -75,7 +75,7 @@ function productFixture(products, discount = null, readinessFailure = null, owne
       async registerSettlementCheckout(input) { assert.equal(input.service, database); registrations.push(input) },
     },
     '@/lib/stripe/platformFee': { calculateArdorePlatformFee: cents => Math.round(cents / 10) },
-    '@/lib/stripe/connect-readiness': connectReadinessFixture({ failure: readinessFailure, onCheck(service, creatorId) {
+    '@/lib/stripe/connect-readiness': connectReadinessFixture({ failure: readinessFailure, supportAddress, onCheck(service, creatorId) {
       assert.equal(service, database); readinessChecks.push(creatorId)
     } }),
   })
@@ -212,6 +212,10 @@ test('paid product checkout freezes commercial amounts and settles separately to
   assert.deepEqual(state.readinessChecks, ['coach-a'])
   assert.equal(state.sessions[0].payment_intent_data.transfer_data, undefined)
   assert.equal(state.sessions[0].payment_intent_data.application_fee_amount, undefined)
+  assert.equal(state.sessions[0].payment_intent_data.on_behalf_of, 'acct_syntheticReady')
+  assert.deepEqual(state.sessions[0].invoice_creation.invoice_data.issuer, { type: 'account', account: 'acct_syntheticReady' })
+  assert.equal(state.sessions[0].billing_address_collection, 'required')
+  assert.equal(state.sessions[0].branding_settings.display_name, 'Testcoach')
   assert.deepEqual(state.sessions[0].payment_intent_data.metadata, state.sessions[0].metadata)
   assert.equal(state.sessions[0].metadata.ardore_order_id, 'synthetic-order')
   assert.equal(state.sessions[0].payment_intent_data.transfer_group, 'ardore-order-synthetic-order')
@@ -219,9 +223,16 @@ test('paid product checkout freezes commercial amounts and settles separately to
   assert.deepEqual({ ...state.orders[0], service: 'service', reference: { ...state.orders[0].reference, withdrawalConsentAt: 'timestamp' } }, {
     service: 'service', id: state.orders[0].id, kind: 'products', buyerId: buyer.id, creatorId: 'coach-a',
     accountId: 'acct_syntheticReady', grossCents: 2749, livemode: false,
-    reference: { items: [{ productId: 'visible', amountCents: 2749 }], withdrawalConsentAt: 'timestamp', withdrawalConsentVersion: 'widerruf-v1' },
+    reference: { coachIsStripeMerchant: true, items: [{ productId: 'visible', amountCents: 2749 }], withdrawalConsentAt: 'timestamp', withdrawalConsentVersion: 'widerruf-v1' },
   })
   assert.deepEqual(state.registrations.map(input => ({ orderId: input.orderId, sessionId: input.sessionId })), [{ orderId: 'synthetic-order', sessionId: 'cs_synthetic' }])
+})
+
+test('paid product checkout refuses a missing coach billing address before creating an order', async () => {
+  const state = productFixture([makeProduct('visible', 'coach-a', 27.49)], null, null, [], null, null, null)
+  assert.equal((await state.run({ productId: 'visible' })).status, 409)
+  assert.equal(state.orders.length, 0)
+  assert.equal(state.sessions.length, 0)
 })
 
 test('free coach-priced products do not require payout eligibility or create monetary Stripe fields', async () => {
