@@ -87,6 +87,15 @@ export async function POST(req: NextRequest) {
       if (order.kind !== 'subscription' || order.buyer_id !== user.id || order.creator_id !== creatorId
         || order.stripe_livemode !== livemode) throw new Error('subscription_order_mismatch')
 
+      const verifyCheckoutRecipient = async () => {
+        if (!accountId) {
+          const readiness = await requirePayoutReadyCoach(service, creatorId)
+          if (readiness.livemode !== livemode) throw new Error('subscription_mode_mismatch')
+          accountId = readiness.accountId
+        }
+        if (accountId !== order.account_id) throw new ConnectReadinessError('connect_account_mismatch')
+      }
+
       let session
       if (order.stripe_checkout_session_id) {
         session = await stripe.checkout.sessions.retrieve(order.stripe_checkout_session_id)
@@ -108,6 +117,7 @@ export async function POST(req: NextRequest) {
           continue
         }
         if (Date.now() >= expiry) throw new Error('subscription_checkout_expiring')
+        await verifyCheckoutRecipient()
         const metadata = { ardore_order_id: order.id, tier_id: order.reference.tierId,
           buyer_id: order.buyer_id, creator_id: order.creator_id }
         // All Stripe inputs come from the order, including on timeout/retry.
@@ -156,7 +166,10 @@ export async function POST(req: NextRequest) {
       }
       const matchingOffer = order.reference.tierId === tierId
         && (order.reference.discountId ?? null) === (discountId ?? null)
-      if (session.status === 'open' && session.url && matchingOffer && session.expires_at * 1000 > Date.now()) return NextResponse.json({ url: session.url })
+      if (session.status === 'open' && session.url && matchingOffer && session.expires_at * 1000 > Date.now()) {
+        await verifyCheckoutRecipient()
+        return NextResponse.json({ url: session.url })
+      }
       return NextResponse.json({ error: 'Für diesen Coach läuft bereits ein Abo-Abschluss. Bitte schließe ihn ab oder warte, bis er abläuft.' }, { status: 409 })
     }
   } catch (error) {
