@@ -153,6 +153,7 @@ test('paid subscription freezes the coach price and settlement owner without aut
   assert.deepEqual(state.readinessChecks, [creatorId])
   assert.deepEqual(state.checkouts[0].subscription_data, {
     metadata: { ardore_order_id: 'synthetic-order', tier_id: tierId, buyer_id: buyerId, creator_id: creatorId },
+    invoice_settings: { issuer: { type: 'account', account: 'acct_syntheticReady' } },
   })
   assert.equal(state.orders.length, 1)
   assert.equal(state.orders[0].gross_cents, 2500)

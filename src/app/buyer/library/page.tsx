@@ -39,7 +39,8 @@ export default async function BuyerLibraryPage({ searchParams }: { searchParams:
   return (
     <div className="ardore-workspace py-8">
       <h1 className="section-title text-gray-900 mb-2">Meine Bibliothek</h1>
-      <p className="text-gray-500 mb-8">{purchaseList.length} gekaufte Produkte</p>
+      <p className="text-gray-500 mb-2">{purchaseList.length} gekaufte Produkte</p>
+      <Link href="/buyer/payments" className="mb-6 inline-flex min-h-11 items-center text-sm font-medium text-brand underline underline-offset-4">Zahlungen und Belege</Link>
 
       <PurchaseConfirmation key={query.session_id ?? query.checkout ?? query.success ?? 'library'} sessionId={query.session_id} returned={query.checkout ?? query.success} />
       {error && <p role="alert" className="mb-6 text-sm text-red-700">Deine Bibliothek konnte nicht geladen werden. Bitte lade die Seite erneut; deine Käufe bleiben erhalten.</p>}

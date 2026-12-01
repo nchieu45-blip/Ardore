@@ -124,7 +124,12 @@ export async function POST(req: NextRequest) {
           expires_at: Number(expiresAt),
           success_url: `${order.reference.appUrl}/buyer?subscribed=1`,
           cancel_url: `${order.reference.appUrl}/creators`,
-          subscription_data: { metadata },
+          subscription_data: {
+            metadata,
+            ...(!order.stripe_livemode && order.account_id
+              ? { invoice_settings: { issuer: { type: 'account', account: order.account_id } } }
+              : {}),
+          },
         }, { idempotencyKey: `ardore-order-checkout-${order.id}-v1` })
         await registerSettlementCheckout({ service, orderId: order.id, sessionId: session.id,
           subscriptionId: typeof session.subscription === 'string' ? session.subscription : session.subscription?.id })

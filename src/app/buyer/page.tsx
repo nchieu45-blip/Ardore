@@ -111,6 +111,7 @@ export default async function BuyerDashboardPage() {
           <div className="grid w-full gap-3 sm:flex sm:w-auto sm:flex-wrap">
             <ButtonLink href="/coaches"><Compass className="h-4 w-4" aria-hidden="true" />Coaches entdecken</ButtonLink>
             <ButtonLink href="/buyer/library" variant="secondary">Meine Bibliothek</ButtonLink>
+            <ButtonLink href="/buyer/payments" variant="outline">Zahlungen und Belege</ButtonLink>
           </div>
         </div>
       </section>

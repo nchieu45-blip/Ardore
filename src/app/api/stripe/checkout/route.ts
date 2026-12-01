@@ -183,6 +183,7 @@ export async function POST(req: NextRequest) {
   try {
     const session = await stripe.checkout.sessions.create({
       mode: 'payment',
+      ...(!livemode && accountId ? { invoice_creation: { enabled: true, invoice_data: { issuer: { type: 'account', account: accountId } } } } : {}),
       payment_method_types: ['card'],
       locale: 'de',
       customer_email: user.email,
