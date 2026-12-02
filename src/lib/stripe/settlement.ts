@@ -542,6 +542,11 @@ export async function reconcileSettlementCheckout({ service, sessionId, provider
     return fulfillmentResult(order, await fulfill(service, order, null))
   }
   if (session.payment_status !== 'paid') return { handled: true }
+  if (order.reference.coachStripeTax === true) {
+    const tax = session.automatic_tax
+    assert(order.account_id && tax?.enabled && tax.status === 'complete' && tax.liability?.type === 'account'
+      && idOf(tax.liability.account) === order.account_id, 'checkout_coach_tax_mismatch')
+  }
   const paymentIntentId = idOf(session.payment_intent)
   assert(paymentIntentId, 'checkout_payment_missing')
   const settlement = await recordSuccessfulSettlement({ service, orderId: order.id, paymentIntentId, sessionId, provider })

@@ -1,3 +1,4 @@
+import { z } from 'zod'
 import { randomUUID } from 'node:crypto'
 import { DiscountError, reserveDiscount, releaseDiscount, allocateDiscount, requireStripeMinimum } from '@/lib/discounts'
 import { NextRequest, NextResponse } from 'next/server'
@@ -7,6 +8,8 @@ import { ConnectReadinessError, requirePublishedCoach, configuredStripeLivemode,
 import { createSettlementOrder, registerSettlementCheckout } from '@/lib/stripe/settlement'
 import { MAX_CART_ITEMS, MIXED_CART_MESSAGE } from '@/lib/cart'
 import { PERMANENT_DIGITAL_TYPES, VALID_PURCHASE_STATUS } from '@/lib/purchases'
+
+const localTaxCodes = z.record(z.string(), z.string().regex(/^txcd_[0-9]{8}$/))
 
 export async function POST(req: NextRequest) {
   const supabase = await createClient()
@@ -138,6 +141,7 @@ export async function POST(req: NextRequest) {
   }
   let accountId: string | null = null
   let sandboxSellerName: string | null = null
+  let taxCodes: string[] | null = null
   let livemode = configuredStripeLivemode()
   if (finalTotalCents > 0) {
     try {
@@ -152,6 +156,25 @@ export async function POST(req: NextRequest) {
           throw new ConnectReadinessError('connect_account_not_ready')
         }
         sandboxSellerName = sellerName
+        // The catalog classification is configured by the operator, never by the buyer.
+        const catalog = localTaxCodes.parse(JSON.parse(process.env.ARDORE_LOCAL_DIGITAL_TAX_CODES ?? '{}'))
+        const codes = productIds.map(id => catalog[id])
+        if (address.country !== 'DE' || !(products as ProductWithType[]).every(p => DIGITAL_TYPES.has(p.type)) || codes.some(code => !code)
+          || !readiness.account.settings?.invoices?.default_account_tax_ids?.length) {
+          throw new ConnectReadinessError('connect_account_not_ready')
+        }
+        const scope = { stripeAccount: accountId }
+        const [settings, registrations] = await Promise.all([
+          stripe.tax.settings.retrieve({}, scope),
+          stripe.tax.registrations.list({ status: 'active', limit: 100 }, scope),
+        ])
+        if (settings.livemode || settings.status !== 'active'
+          || settings.head_office?.address?.country !== 'DE'
+          || !registrations.data.some(registration => !registration.livemode && registration.status === 'active'
+            && registration.country === 'DE' && registration.country_options.de?.type === 'standard')) {
+          throw new ConnectReadinessError('connect_account_not_ready')
+        }
+        taxCodes = codes
       }
     } catch (error) {
       if (reservation) await releaseDiscount(service, reservation.id)
@@ -171,7 +194,7 @@ export async function POST(req: NextRequest) {
       grossCents: finalTotalCents,
       livemode,
       reference: {
-        ...(sandboxSellerName ? { coachIsStripeMerchant: true } : {}),
+        ...(sandboxSellerName ? { coachIsStripeMerchant: true, coachStripeTax: true } : {}),
         ...(reservation ? { discountRedemptionId: reservation.id } : {}),
         items: productIds.map((productId, index) => ({
           productId, amountCents: finalLineItems[index].price_data.unit_amount,
@@ -191,10 +214,12 @@ export async function POST(req: NextRequest) {
     buyer_id: user.id,
     creator_id: creatorIds[0],
   }
+  const checkoutTaxCodes = taxCodes
   try {
     const session = await stripe.checkout.sessions.create({
       mode: 'payment',
       ...(!livemode && accountId && sandboxSellerName ? {
+        automatic_tax: { enabled: true, liability: { type: 'account' as const, account: accountId } },
         billing_address_collection: 'required' as const,
         customer_creation: 'always' as const,
         branding_settings: { display_name: sandboxSellerName },
@@ -204,7 +229,14 @@ export async function POST(req: NextRequest) {
       payment_method_types: ['card'],
       locale: 'de',
       customer_email: user.email,
-      line_items: finalLineItems,
+      line_items: checkoutTaxCodes ? finalLineItems.map((item, index) => ({
+        ...item,
+        price_data: {
+          ...item.price_data,
+          tax_behavior: 'inclusive' as const,
+          product_data: { ...item.price_data.product_data, tax_code: checkoutTaxCodes[index] },
+        },
+      })) : finalLineItems,
       metadata,
       ...(reservation ? { expires_at: Math.floor(new Date(reservation.expires_at).getTime() / 1000) } : {}),
       success_url: `${appUrl}/buyer/library?session_id={CHECKOUT_SESSION_ID}`,

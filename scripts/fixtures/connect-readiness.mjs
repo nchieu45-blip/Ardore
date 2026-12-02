@@ -18,7 +18,10 @@ export function connectReadinessFixture({ failure = null, accountId = 'acct_synt
       if (failure) throw new SyntheticConnectReadinessError(failure.code, failure.status)
       return {
         creatorId, accountId, livemode: false, ready: true,
-        account: { business_profile: { support_address: supportAddress } },
+        account: {
+          business_profile: { support_address: supportAddress },
+          settings: { invoices: { default_account_tax_ids: ['txi_synthetic'] } },
+        },
         v2Account: { display_name: 'Testcoach' },
       }
     },

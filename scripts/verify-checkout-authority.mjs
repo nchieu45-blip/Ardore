@@ -8,7 +8,7 @@ import { connectReadinessFixture } from './fixtures/connect-readiness.mjs'
 
 const require = createRequire(import.meta.url)
 
-function loadRoute(path, overrides) {
+function loadRoute(path, overrides, env = {}) {
   const compiled = ts.transpileModule(readFileSync(new URL(path, import.meta.url), 'utf8'), {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 },
   }).outputText
@@ -16,7 +16,7 @@ function loadRoute(path, overrides) {
   new Function('require', 'exports', 'module', 'process', compiled)(
     name => name in overrides ? overrides[name] : require(name),
     loadedModule.exports, loadedModule,
-    { env: { STRIPE_SECRET_KEY: 'sk_test_synthetic', NEXT_PUBLIC_APP_URL: 'https://www.ardore-health.com' } },
+    { env: { STRIPE_SECRET_KEY: 'sk_test_synthetic', NEXT_PUBLIC_APP_URL: 'https://www.ardore-health.com', ...env } },
   )
   return loadedModule.exports
 }
@@ -32,7 +32,7 @@ const makeDiscount = creatorId => ({
   target_product_id: null, target_tier_id: null,
 })
 
-function productFixture(products, discount = null, readinessFailure = null, owned = [], ownershipError = null, failure = null, supportAddress) {
+function productFixture(products, discount = null, readinessFailure = null, owned = [], ownershipError = null, failure = null, supportAddress, taxConfig = {}) {
   const releases = []
   const sessions = []
   const sessionOptions = []
@@ -64,11 +64,25 @@ function productFixture(products, discount = null, readinessFailure = null, owne
     '@/lib/cart': loadRoute('../src/lib/cart.ts', {}),
     '@/lib/supabase/server': { createClient: async () => database, createServiceClient: async () => database },
     '@/lib/purchases': loadRoute('../src/lib/purchases.ts', {}),
-    '@/lib/stripe/server': { stripe: { checkout: { sessions: { create: async (data, options) => {
-      sessions.push(data); sessionOptions.push(options)
-      if (failure === 'stripe') throw new Error('synthetic provider timeout')
-      return { id: 'cs_synthetic', url: 'https://checkout.stripe.com/synthetic' }
-    } } } } },
+    '@/lib/stripe/server': { stripe: {
+      checkout: { sessions: { create: async (data, options) => {
+        sessions.push(data); sessionOptions.push(options)
+        if (failure === 'stripe') throw new Error('synthetic provider timeout')
+        return { id: 'cs_synthetic', url: 'https://checkout.stripe.com/synthetic' }
+      } } },
+      tax: {
+        settings: { async retrieve(params, scope) {
+          assert.deepEqual(scope, { stripeAccount: 'acct_syntheticReady' })
+          return { livemode: false, status: 'active', head_office: { address: { country: 'DE' } } }
+        } },
+        registrations: { async list(params, scope) {
+          assert.deepEqual(scope, { stripeAccount: 'acct_syntheticReady' })
+          return { data: taxConfig.registration === false ? [] : [{
+            livemode: false, status: 'active', country: 'DE', country_options: { de: { type: 'standard' } },
+          }] }
+        } },
+      },
+    } },
     '@/lib/stripe/settlement': {
       isRetiredStripeTestEvent: async () => false,
       async createSettlementOrder(input) { assert.equal(input.service, database); orders.push(input); if (failure === 'order') throw new Error('synthetic database failure'); return { id: 'synthetic-order' } },
@@ -78,7 +92,9 @@ function productFixture(products, discount = null, readinessFailure = null, owne
     '@/lib/stripe/connect-readiness': connectReadinessFixture({ failure: readinessFailure, supportAddress, onCheck(service, creatorId) {
       assert.equal(service, database); readinessChecks.push(creatorId)
     } }),
-  })
+  }, { ARDORE_LOCAL_DIGITAL_TAX_CODES: JSON.stringify(taxConfig.codes ?? Object.fromEntries(
+    products.map(product => [product.id, 'txcd_10000000']),
+  )) })
   return {
     sessions, sessionOptions, orders, registrations, readinessChecks, releases,
     run: body => route.POST({ json: async () => ({ withdrawalConsent: true, ...body }) }),
@@ -215,6 +231,11 @@ test('paid product checkout freezes commercial amounts and settles separately to
   assert.equal(state.sessions[0].payment_intent_data.on_behalf_of, 'acct_syntheticReady')
   assert.deepEqual(state.sessions[0].invoice_creation.invoice_data.issuer, { type: 'account', account: 'acct_syntheticReady' })
   assert.equal(state.sessions[0].billing_address_collection, 'required')
+  assert.deepEqual(state.sessions[0].automatic_tax, {
+    enabled: true, liability: { type: 'account', account: 'acct_syntheticReady' },
+  })
+  assert.equal(state.sessions[0].line_items[0].price_data.tax_behavior, 'inclusive')
+  assert.equal(state.sessions[0].line_items[0].price_data.product_data.tax_code, 'txcd_10000000')
   assert.equal(state.sessions[0].branding_settings.display_name, 'Testcoach')
   assert.deepEqual(state.sessions[0].payment_intent_data.metadata, state.sessions[0].metadata)
   assert.equal(state.sessions[0].metadata.ardore_order_id, 'synthetic-order')
@@ -223,7 +244,7 @@ test('paid product checkout freezes commercial amounts and settles separately to
   assert.deepEqual({ ...state.orders[0], service: 'service', reference: { ...state.orders[0].reference, withdrawalConsentAt: 'timestamp' } }, {
     service: 'service', id: state.orders[0].id, kind: 'products', buyerId: buyer.id, creatorId: 'coach-a',
     accountId: 'acct_syntheticReady', grossCents: 2749, livemode: false,
-    reference: { coachIsStripeMerchant: true, items: [{ productId: 'visible', amountCents: 2749 }], withdrawalConsentAt: 'timestamp', withdrawalConsentVersion: 'widerruf-v1' },
+    reference: { coachIsStripeMerchant: true, coachStripeTax: true, items: [{ productId: 'visible', amountCents: 2749 }], withdrawalConsentAt: 'timestamp', withdrawalConsentVersion: 'widerruf-v1' },
   })
   assert.deepEqual(state.registrations.map(input => ({ orderId: input.orderId, sessionId: input.sessionId })), [{ orderId: 'synthetic-order', sessionId: 'cs_synthetic' }])
 })
@@ -234,6 +255,15 @@ test('paid product checkout refuses a missing coach billing address before creat
   assert.equal(state.orders.length, 0)
   assert.equal(state.sessions.length, 0)
 })
+
+for (const taxConfig of [{ codes: {} }, { registration: false }]) {
+  test(`paid sandbox checkout refuses incomplete coach tax setup ${JSON.stringify(taxConfig)}`, async () => {
+    const state = productFixture([makeProduct('visible', 'coach-a', 27.49)], null, null, [], null, null, undefined, taxConfig)
+    assert.equal((await state.run({ productId: 'visible', tax_code: 'txcd_10000000' })).status, 409)
+    assert.equal(state.orders.length, 0)
+    assert.equal(state.sessions.length, 0)
+  })
+}
 
 test('free coach-priced products do not require payout eligibility or create monetary Stripe fields', async () => {
   const state = productFixture([makeProduct('free', 'coach-a', 0)], null, { code: 'connect_account_missing', status: 409 })
