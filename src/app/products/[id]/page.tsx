@@ -181,7 +181,7 @@ export default async function ProductDetailPage({ params }: { params: Promise<{ 
               <CardContent className="space-y-5">
                 <div>
                   <p className="text-3xl font-semibold tabular-nums tracking-tight text-foreground sm:text-4xl">{formatCurrency(product.price)}</p>
-                  <p className="mt-2 text-sm text-muted">inkl. MwSt. · Einmalzahlung</p>
+                  <p className="mt-2 text-sm text-muted">Endpreis · Einmalzahlung</p>
                 </div>
                 {alreadyOwned ? (
                   <ButtonLink href="/buyer/library" variant="soft" className="w-full">

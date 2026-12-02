@@ -550,6 +550,12 @@ export async function reconcileSettlementCheckout({ service, sessionId, provider
   const paymentIntentId = idOf(session.payment_intent)
   assert(paymentIntentId, 'checkout_payment_missing')
   const settlement = await recordSuccessfulSettlement({ service, orderId: order.id, paymentIntentId, sessionId, provider })
+  if (!order.stripe_livemode && order.reference.coachSmallBusiness === true
+    && (session.customer_details?.address?.country !== 'DE' || session.automatic_tax?.enabled
+      || session.total_details?.amount_tax !== 0)) {
+    await refundUnfulfillable(service, settlement, provider)
+    return { handled: true }
+  }
   const { charge } = await capturedPayment(order, paymentIntentId, provider)
   const disputeState = await freshDisputeState(charge, provider)
   if (charge.amount_refunded > 0 || charge.disputed) {

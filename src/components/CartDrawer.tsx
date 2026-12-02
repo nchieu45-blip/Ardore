@@ -415,7 +415,7 @@ export default function CartDrawer() {
               </div>
             )}
 
-            <p className="text-sm text-muted">inkl. MwSt. · Einmalzahlung</p>
+            <p className="text-sm text-muted">Endpreis · Einmalzahlung</p>
 
             {hasDigital && (
               <label className="flex min-h-11 items-start gap-3 cursor-pointer group py-2">

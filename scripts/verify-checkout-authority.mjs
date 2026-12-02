@@ -1,3 +1,4 @@
+import { smallBusinessExemptionNotice } from '../src/lib/stripe/small-business-invoice.mjs'
 import { discountReservationFixture } from './fixtures/discount-reservation.mjs'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
@@ -60,6 +61,7 @@ function productFixture(products, discount = null, readinessFailure = null, owne
     },
   }
   const route = loadRoute('../src/app/api/stripe/checkout/route.ts', {
+    '@/lib/stripe/small-business-invoice.mjs': { smallBusinessExemptionNotice },
     '@/lib/discounts': { ...discountReservationFixture(discount), async releaseDiscount(_service, id) { releases.push(id) } },
     '@/lib/cart': loadRoute('../src/lib/cart.ts', {}),
     '@/lib/supabase/server': { createClient: async () => database, createServiceClient: async () => database },
@@ -94,7 +96,7 @@ function productFixture(products, discount = null, readinessFailure = null, owne
     } }),
   }, { ARDORE_LOCAL_DIGITAL_TAX_CODES: JSON.stringify(taxConfig.codes ?? Object.fromEntries(
     products.map(product => [product.id, 'txcd_10000000']),
-  )) })
+  )), ARDORE_LOCAL_SMALL_BUSINESS_ACCOUNTS: JSON.stringify(taxConfig.smallBusiness ? ['acct_syntheticReady'] : []) })
   return {
     sessions, sessionOptions, orders, registrations, readinessChecks, releases,
     run: body => route.POST({ json: async () => ({ withdrawalConsent: true, ...body }) }),
@@ -264,6 +266,26 @@ for (const taxConfig of [{ codes: {} }, { registration: false }]) {
     assert.equal(state.sessions.length, 0)
   })
 }
+
+test('explicitly configured small-business coach issues a tax-exempt invoice with the § 19 notice', async () => {
+  const state = productFixture([makeProduct('visible', 'coach-a', 20)], null, null, [], null, null, undefined,
+    { smallBusiness: true, registration: false, codes: {} })
+  assert.equal((await state.run({ productId: 'visible' })).status, 200)
+  assert.equal(state.orders[0].reference.coachSmallBusiness, true)
+  assert.equal(state.orders[0].reference.coachStripeTax, undefined)
+  assert.equal(state.sessions[0].automatic_tax, undefined)
+  assert.equal(state.sessions[0].line_items[0].price_data.unit_amount, 2000)
+  assert.equal(state.sessions[0].invoice_creation.invoice_data.footer, smallBusinessExemptionNotice)
+  assert.equal(state.sessions[0].invoice_creation.invoice_data.metadata.ardore_tax_treatment, 'de_small_business')
+})
+
+test('conflicting active tax registration blocks the sandbox small-business checkout', async () => {
+  const state = productFixture([makeProduct('visible', 'coach-a', 20)], null, null, [], null, null, undefined,
+    { smallBusiness: true })
+  assert.equal((await state.run({ productId: 'visible' })).status, 409)
+  assert.equal(state.orders.length, 0)
+  assert.equal(state.sessions.length, 0)
+})
 
 test('free coach-priced products do not require payout eligibility or create monetary Stripe fields', async () => {
   const state = productFixture([makeProduct('free', 'coach-a', 0)], null, { code: 'connect_account_missing', status: 409 })
