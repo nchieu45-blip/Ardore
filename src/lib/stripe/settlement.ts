@@ -147,6 +147,10 @@ async function capturedPayment(order: SettlementOrder, paymentIntentId: string, 
       && intent.metadata.creator_id === order.creator_id && intent.amount_received === order.gross_cents, 'payment_order_mismatch')
   }
   const charge = await provider.charges.retrieve(chargeId)
+  if (order.kind === 'products' && order.reference.coachIsStripeMerchant === true) {
+    assert(order.account_id && idOf(intent.on_behalf_of) === order.account_id
+      && idOf(charge.on_behalf_of) === order.account_id, 'product_merchant_mismatch')
+  }
   assert(charge.id === chargeId && idOf(charge.payment_intent) === intent.id && charge.paid && charge.captured
     && charge.livemode === order.stripe_livemode && charge.currency === 'eur' && charge.amount_captured > 0
     && charge.amount_captured === intent.amount_received && charge.amount_captured === intent.amount
@@ -538,9 +542,20 @@ export async function reconcileSettlementCheckout({ service, sessionId, provider
     return fulfillmentResult(order, await fulfill(service, order, null))
   }
   if (session.payment_status !== 'paid') return { handled: true }
+  if (order.reference.coachStripeTax === true) {
+    const tax = session.automatic_tax
+    assert(order.account_id && tax?.enabled && tax.status === 'complete' && tax.liability?.type === 'account'
+      && idOf(tax.liability.account) === order.account_id, 'checkout_coach_tax_mismatch')
+  }
   const paymentIntentId = idOf(session.payment_intent)
   assert(paymentIntentId, 'checkout_payment_missing')
   const settlement = await recordSuccessfulSettlement({ service, orderId: order.id, paymentIntentId, sessionId, provider })
+  if (!order.stripe_livemode && order.reference.coachSmallBusiness === true
+    && (session.customer_details?.address?.country !== 'DE' || session.automatic_tax?.enabled
+      || session.total_details?.amount_tax !== 0)) {
+    await refundUnfulfillable(service, settlement, provider)
+    return { handled: true }
+  }
   const { charge } = await capturedPayment(order, paymentIntentId, provider)
   const disputeState = await freshDisputeState(charge, provider)
   if (charge.amount_refunded > 0 || charge.disputed) {
