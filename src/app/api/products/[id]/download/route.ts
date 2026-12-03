@@ -1,30 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { createClient, createServiceClient } from '@/lib/supabase/server'
 import { VALID_PURCHASE_STATUS } from '@/lib/purchases'
-
-const PRODUCT_OBJECT_MARKERS = [
-  '/storage/v1/object/public/products/',
-  '/storage/v1/object/sign/products/',
-  '/storage/v1/object/authenticated/products/',
-]
-
-function getProductObjectPath(fileUrl: string, creatorId: string): string | null {
-  const url = new URL(fileUrl)
-  const marker = PRODUCT_OBJECT_MARKERS.find((candidate) => url.pathname.startsWith(candidate))
-  if (!marker) return null
-  const encodedPath = url.pathname.slice(marker.length)
-  if (!encodedPath) return null
-
-  const objectPath = decodeURIComponent(encodedPath)
-  const segments = objectPath.split('/')
-  // A product reference is coach-editable content, not authority to access a
-  // different coach's private files. Bind the signed object to this product's
-  // creator, and reject path syntax that the storage HTTP client can normalize.
-  if (segments.length < 2 || segments[0] !== creatorId) return null
-  if (segments.some(segment => !segment || segment === '.' || segment === '..')) return null
-  if (/[\\?#\u0000-\u001F\u007F]/.test(objectPath) || /%[\da-f]{2}/i.test(objectPath)) return null
-  return objectPath
-}
+import { getProductObjectPath } from '@/lib/product-download'
 
 export async function GET(
   _request: NextRequest,
@@ -58,12 +35,7 @@ export async function GET(
     return NextResponse.json({ error: 'Datei nicht verfügbar' }, { status: 404 })
   }
 
-  let objectPath: string | null = null
-  try {
-    objectPath = getProductObjectPath(product.file_url, product.creator_id)
-  } catch {
-    objectPath = null
-  }
+  const objectPath = getProductObjectPath(product.file_url, product.creator_id)
   if (!objectPath) {
     return NextResponse.json({ error: 'Ungültiger Dateipfad' }, { status: 500 })
   }

@@ -25,6 +25,7 @@ function loadRoute(path, overrides, env = {}) {
 const buyer = { id: 'synthetic-buyer', email: 'delivered@resend.dev' }
 const makeProduct = (id, creatorId, price, published = true) => ({
   id, creator_id: creatorId, price, is_published: published, title: id, type: 'pdf',
+  file_url: `https://synthetic.supabase.co/storage/v1/object/public/products/${creatorId}/${id}.pdf`,
   creator: { is_demo: false, stripe_account_id: null, stripe_account_active: false },
 })
 const makeDiscount = creatorId => ({
@@ -42,6 +43,10 @@ function productFixture(products, discount = null, readinessFailure = null, owne
   const readinessChecks = []
   const database = {
     auth: { getUser: async () => ({ data: { user: buyer } }) },
+    storage: { from: () => ({ async exists() {
+      if (failure === 'storage') throw new Error('synthetic unavailable storage')
+      return { data: failure !== 'missing-file' }
+    } }) },
     from(table) {
       assert.ok(['products', 'discounts', 'purchases'].includes(table))
       const filters = []
@@ -61,6 +66,7 @@ function productFixture(products, discount = null, readinessFailure = null, owne
     },
   }
   const route = loadRoute('../src/app/api/stripe/checkout/route.ts', {
+    '@/lib/product-download': loadRoute('../src/lib/product-download.ts', {}),
     '@/lib/launch-pause': loadRoute('../src/lib/launch-pause.ts', { 'server-only': {} },
       taxConfig.environment ?? { NEXT_PUBLIC_SUPABASE_URL: 'http://127.0.0.1:54321' }),
     '@/lib/stripe/small-business-invoice.mjs': { smallBusinessExemptionNotice },
@@ -109,6 +115,21 @@ function productFixture(products, discount = null, readinessFailure = null, owne
     run: body => route.POST({ json: async () => ({ withdrawalConsent: true, ...body }) }),
   }
 }
+
+test('checkout cannot charge for a missing, invalid or unreachable download', async () => {
+  const product = makeProduct('digital', 'coach-a', 29)
+  for (const [result, failure, expected] of [
+    [{ ...product, file_url: null }, null, 409],
+    [{ ...product, file_url: product.file_url.replace('coach-a', 'another-coach') }, null, 409],
+    [product, 'missing-file', 409],
+    [product, 'storage', 503],
+  ]) {
+    const state = productFixture([result], null, null, [], null, failure)
+    assert.equal((await state.run({ productId: product.id })).status, expected)
+    assert.deepEqual(state.orders, [])
+    assert.deepEqual(state.sessions, [])
+  }
+})
 
 test('digital purchases are off by default and opt-in cannot open shared Stripe test mode', async () => {
   const publishedProduct = makeProduct('digital', 'coach-a', 29)

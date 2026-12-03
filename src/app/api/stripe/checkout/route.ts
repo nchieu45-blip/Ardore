@@ -10,6 +10,7 @@ import { createSettlementOrder, registerSettlementCheckout } from '@/lib/stripe/
 import { MAX_CART_ITEMS, MIXED_CART_MESSAGE } from '@/lib/cart'
 import { PERMANENT_DIGITAL_TYPES, VALID_PURCHASE_STATUS } from '@/lib/purchases'
 import { areDigitalPurchasesOpen } from '@/lib/launch-pause'
+import { getProductObjectPath } from '@/lib/product-download'
 
 const digitalTypes = new Set<string>(PERMANENT_DIGITAL_TYPES)
 const localSmallBusinessAccounts = z.array(z.string().regex(/^acct_[A-Za-z0-9]+$/))
@@ -127,6 +128,27 @@ export async function POST(req: NextRequest) {
   const totalCents = lineItems.reduce((sum, li) => sum + li.price_data.unit_amount, 0)
 
   const service = await createServiceClient()
+  try {
+    // Keep storage references server-side. Resolve the same paths the buyer's
+    // download will use before reserving discounts or creating an order.
+    const { data: files, error } = await service.from('products')
+      .select('id,file_url').in('id', productIds)
+      .eq('creator_id', creatorIds[0]).eq('is_published', true)
+    if (error) throw error
+    const filePaths = (files ?? []).map(product => getProductObjectPath(product.file_url, creatorIds[0]))
+      .filter(path => path !== null)
+    if (filePaths.length !== productIds.length) {
+      return NextResponse.json({ error: 'Ein Produkt in deinem Warenkorb hat derzeit keine verfügbare Download-Datei.' }, { status: 409 })
+    }
+    const bucket = service.storage.from('products')
+    const checks = await Promise.all(filePaths.map(path => bucket.exists(path)))
+    if (checks.some(check => !check.data)) {
+      return NextResponse.json({ error: 'Ein Produkt in deinem Warenkorb hat derzeit keine verfügbare Download-Datei.' }, { status: 409 })
+    }
+  } catch {
+    return NextResponse.json({ error: 'Die Download-Dateien konnten gerade nicht geprüft werden. Versuche es erneut.' }, { status: 503 })
+  }
+
   const orderId = randomUUID()
   let reservation
   let finalLineItems = lineItems
