@@ -54,6 +54,7 @@ test('a failed database write keeps the form at review with its stable request I
   assert.equal(result.id, fields.id)
   assert.match(result.error, /Versuche es erneut/)
   assert.equal(result.receivedAt, undefined)
+  assert.notEqual((await submit(result, form('edit'))).id, fields.id)
 })
 
 test('a mail error preserves receipt of the withdrawal and delivery is retried with the same idempotency key', async () => {
@@ -81,7 +82,13 @@ test('a mail error preserves receipt of the withdrawal and delivery is retried w
             is: async () => ({ error: null }),
           }
         },
-        select() { return this }, lte() { return this }, or() { return this },
+        select(_columns, options) {
+          if (options?.head) return {
+            lt() { return this }, is() { return this }, or: async () => ({ count: 1 }),
+          }
+          return this
+        },
+        lte() { return this }, or() { return this },
         gte() { return this }, order() { return this }, limit() { return this },
         returns: async () => ({ data: [entry] }),
       }
@@ -96,7 +103,7 @@ test('a mail error preserves receipt of the withdrawal and delivery is retried w
   const saved = await mod.acceptDigitalWithdrawal(service, fields)
   assert.equal(saved.id, fields.id)
   assert.equal(saved.buyer_delivery_at, null)
-  await mod.retryDigitalWithdrawalMail(service)
+  assert.deepEqual(await mod.retryDigitalWithdrawalMail(service), { attempted: 1, pending: 1, manual: 1 })
   const buyerEmails = emails.filter(({ payload }) => payload.to === fields.contactEmail)
   assert.equal(buyerEmails.length, 2)
   assert.deepEqual(buyerEmails[0].options, buyerEmails[1].options)

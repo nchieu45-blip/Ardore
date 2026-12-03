@@ -38,7 +38,9 @@ zur Abnahme. Eine erfolgreiche CI gilt als technische Prüfung dieses Branches.
    Schutz vor Missbrauch versendet das System höchstens vier automatische
    Bestätigungen je Kontaktadresse innerhalb einer Stunde. Weitere
    Erklärungen werden gespeichert und brauchen eine manuelle Bestätigung.
-   Nach 20 Stunden endet der automatische Wiederholungsversuch.
+   Nach 20 Stunden endet der automatische Wiederholungsversuch. Der
+   Überwachungsjob meldet offene Fälle weiter, bis der Support den Versand
+   oder die Bearbeitung dokumentiert.
 5. Angenommene Erklärungen lösen keine automatische Erstattung aus. Die
    Entscheidung und ihre Zustellung im Bearbeitungsvorgang dokumentieren.
    Für Aufbewahrung und Löschung der Angaben gilt die für den Betreiber

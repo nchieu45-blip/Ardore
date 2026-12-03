@@ -99,15 +99,18 @@ export async function acceptDigitalWithdrawal(service: SupabaseClient, fields: W
 
 export async function retryDigitalWithdrawalMail(service: SupabaseClient) {
   const now = new Date()
-  const { data, error } = await service.from(table).select()
-    .lte('mail_after', now.toISOString()).or(mailPending)
-    .gte('received_at', new Date(now.getTime() - 20 * 60 * 60 * 1000).toISOString())
-    .order('mail_after').limit(8).returns<WithdrawalRow[]>()
-  if (error) throw new Error('withdrawal_retry_lookup_failed')
+  const cutoff = new Date(now.getTime() - 20 * 60 * 60 * 1000).toISOString()
+  const [due, manual] = await Promise.all([
+    service.from(table).select().lte('mail_after', now.toISOString()).or(mailPending)
+      .gte('received_at', cutoff).order('mail_after').limit(8).returns<WithdrawalRow[]>(),
+    service.from(table).select('id', { count: 'exact', head: true })
+      .lt('received_at', cutoff).is('handled_at', null).or(mailPending),
+  ])
+  if (due.error || manual.error) throw new Error('withdrawal_retry_lookup_failed')
   let pending = 0
-  for (const entry of data ?? []) {
+  for (const entry of due.data ?? []) {
     const result = await deliverWithdrawalMail(service, entry).catch(() => entry)
     if (!result.support_delivery_at || (result.automatic_confirmation && !result.buyer_delivery_at)) pending++
   }
-  return { attempted: data?.length ?? 0, pending }
+  return { attempted: due.data?.length ?? 0, pending, manual: manual.count ?? 0 }
 }

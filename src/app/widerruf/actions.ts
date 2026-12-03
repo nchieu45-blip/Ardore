@@ -1,5 +1,6 @@
 'use server'
 
+import { randomUUID } from 'node:crypto'
 import { acceptDigitalWithdrawal, withdrawalFields, withdrawalReceivedAt } from '@/lib/digital-withdrawals'
 import { createServiceClient } from '@/lib/supabase/server'
 
@@ -29,7 +30,11 @@ export async function submitWithdrawal(
     contractReference: field('contractReference', 300),
   }
   const intent = form.get('intent')
-  if (intent === 'edit') return { step: 'details', ...details }
+  if (intent === 'edit') {
+    // Keep an unchanged retry idempotent. An edit after an ambiguous response
+    // must be able to submit a separate declaration.
+    return { step: 'details', ...details, id: previous.error ? randomUUID() : details.id }
+  }
   const fields = withdrawalFields.safeParse(details)
   if (!fields.success) return { step: 'details', ...details,
     error: 'Prüfe deinen Namen, die Vertragsangabe und deine E-Mail-Adresse.' }
