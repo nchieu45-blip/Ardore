@@ -9,11 +9,18 @@ import { ConnectReadinessError, requirePublishedCoach, configuredStripeLivemode,
 import { createSettlementOrder, registerSettlementCheckout } from '@/lib/stripe/settlement'
 import { MAX_CART_ITEMS, MIXED_CART_MESSAGE } from '@/lib/cart'
 import { PERMANENT_DIGITAL_TYPES, VALID_PURCHASE_STATUS } from '@/lib/purchases'
+import { areDigitalPurchasesOpen } from '@/lib/launch-pause'
 
+const digitalTypes = new Set<string>(PERMANENT_DIGITAL_TYPES)
 const localSmallBusinessAccounts = z.array(z.string().regex(/^acct_[A-Za-z0-9]+$/))
 const localTaxCodes = z.record(z.string(), z.string().regex(/^txcd_[0-9]{8}$/))
 
 export async function POST(req: NextRequest) {
+  if (!areDigitalPurchasesOpen()) {
+    return NextResponse.json({ error: 'Digitale Käufe sind vorübergehend pausiert.' },
+      { status: 503, headers: { 'Cache-Control': 'private, no-store' } })
+  }
+
   const supabase = await createClient()
   const { data: { user } } = await supabase.auth.getUser()
 
@@ -49,16 +56,17 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: 'Produkte nicht gefunden' }, { status: 404 })
   }
 
-  const permanentIds = products.filter(product => (PERMANENT_DIGITAL_TYPES as readonly string[]).includes(product.type)).map(product => product.id)
-  if (permanentIds.length) {
-    const { data: owned, error } = await supabase.from('purchases').select('product_id')
-      .eq('buyer_id', user.id).eq('payment_status', VALID_PURCHASE_STATUS)
-      .in('product_id', permanentIds)
-      .in('stripe_livemode', configuredStripeLivemode() ? [true] : [true, false])
-    if (error) return NextResponse.json({ error: 'Deine Käufe konnten nicht geprüft werden. Bitte versuche es erneut.' }, { status: 503 })
-    if (owned?.length) return NextResponse.json({ error: 'Dieses digitale Produkt ist bereits in deiner Bibliothek.',
-      ownedProductIds: owned.map(row => row.product_id) }, { status: 409 })
+  if (products.some(product => !digitalTypes.has(product.type))) {
+    return NextResponse.json({ error: 'Dieser Checkout ist nur für digitale Einmalkäufe verfügbar.' }, { status: 409 })
   }
+
+  const { data: owned, error: ownershipError } = await supabase.from('purchases').select('product_id')
+    .eq('buyer_id', user.id).eq('payment_status', VALID_PURCHASE_STATUS)
+    .in('product_id', productIds)
+    .in('stripe_livemode', configuredStripeLivemode() ? [true] : [true, false])
+  if (ownershipError) return NextResponse.json({ error: 'Deine Käufe konnten nicht geprüft werden. Bitte versuche es erneut.' }, { status: 503 })
+  if (owned?.length) return NextResponse.json({ error: 'Dieses digitale Produkt ist bereits in deiner Bibliothek.',
+    ownedProductIds: owned.map(row => row.product_id) }, { status: 409 })
 
   try {
     const visibilityService = await createServiceClient()
@@ -76,18 +84,14 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: 'Demo-Produkte können nicht gekauft werden.' }, { status: 403 })
   }
 
-  const DIGITAL_TYPES = new Set(['pdf', 'video', 'course', 'image'])
-  type ProductWithType = { type: string }
-  const hasDigital = (products as ProductWithType[]).some(p => DIGITAL_TYPES.has(p.type))
-
-  if (hasDigital && !withdrawalConsent) {
+  if (!withdrawalConsent) {
     return NextResponse.json(
       { error: 'Zustimmung zum sofortigen Beginn der Leistung und Widerrufsverzicht fehlt.' },
       { status: 400 }
     )
   }
 
-  const consentTimestamp = hasDigital ? new Date().toISOString() : null
+  const consentTimestamp = new Date().toISOString()
 
   const appUrl = process.env.NEXT_PUBLIC_APP_URL!
 
@@ -159,7 +163,7 @@ export async function POST(req: NextRequest) {
           throw new ConnectReadinessError('connect_account_not_ready')
         }
         sandboxSellerName = sellerName
-        if (address.country !== 'DE' || !(products as ProductWithType[]).every(p => DIGITAL_TYPES.has(p.type))
+        if (address.country !== 'DE'
           || !readiness.account.settings?.invoices?.default_account_tax_ids?.length) {
           throw new ConnectReadinessError('connect_account_not_ready')
         }
@@ -212,7 +216,7 @@ export async function POST(req: NextRequest) {
           productId, amountCents: finalLineItems[index].price_data.unit_amount,
         })),
         withdrawalConsentAt: consentTimestamp,
-        withdrawalConsentVersion: consentTimestamp ? 'widerruf-v1' : null,
+        withdrawalConsentVersion: 'widerruf-v1',
       },
     })
   } catch {

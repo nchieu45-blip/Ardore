@@ -31,9 +31,9 @@ test('testimonial navigation is only present for multiple entries', () => {
   assert.doesNotMatch(multiple, /Testinhalt B/)
 })
 
-test('six native FAQ disclosures and their JSON-LD stay in sync in both launch modes', () => {
-  for (const launchPaused of [true, false]) {
-    const html = renderToStaticMarkup(React.createElement(Faq, { launchPaused }))
+test('six native FAQ disclosures and their JSON-LD stay in sync in all launch modes', () => {
+  for (const [launchPaused, digitalPurchasesOpen] of [[true, false], [true, true], [false, true]]) {
+    const html = renderToStaticMarkup(React.createElement(Faq, { launchPaused, digitalPurchasesOpen }))
     const script = html.match(/<script type="application\/ld\+json">(.*?)<\/script>/)
     assert.ok(script)
     const markup = html.replace(script[0], '')
@@ -48,7 +48,8 @@ test('six native FAQ disclosures and their JSON-LD stay in sync in both launch m
       assert.equal(question.acceptedAnswer['@type'], 'Answer')
       assert.ok(markup.includes(question.acceptedAnswer.text))
     }
-    assert.equal(markup.includes('Zahlungen über Ardore sind vorübergehend pausiert.'), launchPaused)
+    assert.equal(markup.includes('Zahlungen über Ardore sind vorübergehend pausiert.'), launchPaused && !digitalPurchasesOpen)
+    assert.equal(markup.includes('Neue Abos und Coaching-Buchungen sind vorübergehend pausiert.'), launchPaused && digitalPurchasesOpen)
   }
 })
 
