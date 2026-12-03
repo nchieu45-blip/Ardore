@@ -3,12 +3,29 @@ import { readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { test } from 'node:test'
 import ts from 'typescript'
+import { loadUiComponent } from './fixtures/load-ui-component.mjs'
 
 const require = createRequire(import.meta.url)
 const source = readFileSync(new URL('../src/app/api/webhooks/stripe/route.ts', import.meta.url), 'utf8')
 const compiled = ts.transpileModule(source, {
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 },
 }).outputText
+
+test('purchase confirmation links the withdrawal form and safely renders customer data as text', () => {
+  const { purchaseReceiptHtml, purchaseReceiptText } = loadUiComponent('src/lib/email/templates.ts')
+  const data = {
+    buyerName: '<Kundin>', productTitle: '<Produkt>', creatorName: '<Coach>',
+    amountPaid: 12, libraryUrl: 'https://www.ardore-health.com/buyer/library',
+    withdrawalConsentAt: '2026-12-03T20:00:00Z',
+  }
+  const html = purchaseReceiptHtml(data)
+  assert.match(html, /§ 356 Abs\. 6 BGB/)
+  assert.match(html, /\/widerruf">Vertrag widerrufen/)
+  assert.match(html, /&lt;Kundin&gt;.*&lt;Produkt&gt;.*&lt;Coach&gt;/s)
+  assert.doesNotMatch(html, /<(Kundin|Produkt|Coach)>/)
+  assert.match(purchaseReceiptText(data), /Vertrag widerrufen: https?:\/\/[^\s]+\/widerruf/)
+  assert.match(purchaseReceiptText(data), /§ 356 Abs\. 6 BGB/)
+})
 
 function fixture(duplicate = false, { settlementResult = null, eventType = 'checkout.session.completed', resultFailure = false } = {}) {
   const receipts = []
