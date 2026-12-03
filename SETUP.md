@@ -65,6 +65,21 @@ Die GitHub-Variable `ARDORE_BASE_URL` verwendet die Produktions-URL; der GitHub-
 
 Nach jedem Deployment den abgeschlossenen Build in hPanel und die Produktions-URL prüfen.
 
+### Schalter für digitale Einmalkäufe
+
+`ARDORE_DIGITAL_PURCHASES_ENABLED` ist serverseitig. Fehlt die Variable oder
+steht sie auf `false`, bleiben Einmalkäufe in gemeinsam genutzten Umgebungen
+pausiert. Nur der exakte Wert `true` zusammen mit einem Stripe-Live-Schlüssel
+öffnet dort Checkout, Kaufstatus, Kaufabgleich und die Rabattprüfung für
+digitale Produkte. Neue Abos und Coaching-Buchungen bleiben gesperrt.
+Die isolierte lokale Sandbox mit lokaler Supabase und Stripe-Testschlüssel
+behält ihren bisherigen Zugriff.
+
+Den Produktionsschalter erst nach separater Freigabe und Abnahme des
+Live-Rechnungs-, Steuer- und Erstattungsablaufs aktivieren. Das Ausschalten
+stoppt neue Checkouts in Ardore. Bereits bei Stripe geöffnete Sessions können
+bis zu ihrer Ablaufzeit weiterlaufen. Webhooks verarbeiten solche Käufe weiter.
+
 Für lokale Webhook-Tests verwende [Stripe CLI](https://stripe.com/docs/stripe-cli):
 ```bash
 stripe listen --forward-to localhost:3000/api/webhooks/stripe

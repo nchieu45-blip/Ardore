@@ -61,6 +61,8 @@ function productFixture(products, discount = null, readinessFailure = null, owne
     },
   }
   const route = loadRoute('../src/app/api/stripe/checkout/route.ts', {
+    '@/lib/launch-pause': loadRoute('../src/lib/launch-pause.ts', { 'server-only': {} },
+      taxConfig.environment ?? { NEXT_PUBLIC_SUPABASE_URL: 'http://127.0.0.1:54321' }),
     '@/lib/stripe/small-business-invoice.mjs': { smallBusinessExemptionNotice },
     '@/lib/discounts': { ...discountReservationFixture(discount), async releaseDiscount(_service, id) { releases.push(id) } },
     '@/lib/cart': loadRoute('../src/lib/cart.ts', {}),
@@ -91,9 +93,14 @@ function productFixture(products, discount = null, readinessFailure = null, owne
       async registerSettlementCheckout(input) { assert.equal(input.service, database); registrations.push(input) },
     },
     '@/lib/stripe/platformFee': { calculateArdorePlatformFee: cents => Math.round(cents / 10) },
-    '@/lib/stripe/connect-readiness': connectReadinessFixture({ failure: readinessFailure, supportAddress, onCheck(service, creatorId) {
-      assert.equal(service, database); readinessChecks.push(creatorId)
-    } }),
+    '@/lib/stripe/connect-readiness': connectReadinessFixture({
+      failure: readinessFailure,
+      supportAddress,
+      livemode: /^(sk|rk)_live_/.test(taxConfig.environment?.STRIPE_SECRET_KEY ?? ''),
+      onCheck(service, creatorId) {
+        assert.equal(service, database); readinessChecks.push(creatorId)
+      },
+    }),
   }, { ARDORE_LOCAL_DIGITAL_TAX_CODES: JSON.stringify(taxConfig.codes ?? Object.fromEntries(
     products.map(product => [product.id, 'txcd_10000000']),
   )), ARDORE_LOCAL_SMALL_BUSINESS_ACCOUNTS: JSON.stringify(taxConfig.smallBusiness ? ['acct_syntheticReady'] : []) })
@@ -102,6 +109,49 @@ function productFixture(products, discount = null, readinessFailure = null, owne
     run: body => route.POST({ json: async () => ({ withdrawalConsent: true, ...body }) }),
   }
 }
+
+test('digital purchases are off by default and opt-in cannot open shared Stripe test mode', async () => {
+  const publishedProduct = makeProduct('digital', 'coach-a', 29)
+  const shared = { NEXT_PUBLIC_SUPABASE_URL: 'https://example.supabase.co' }
+  for (const env of [
+    { ...shared, STRIPE_SECRET_KEY: 'sk_live_synthetic' },
+    { ...shared, STRIPE_SECRET_KEY: 'sk_live_synthetic', ARDORE_DIGITAL_PURCHASES_ENABLED: 'false' },
+    { ...shared, STRIPE_SECRET_KEY: 'sk_live_synthetic', ARDORE_DIGITAL_PURCHASES_ENABLED: 'TRUE' },
+    { ...shared, ARDORE_DIGITAL_PURCHASES_ENABLED: 'true' },
+  ]) {
+    const state = productFixture([publishedProduct], null, null, [], null, null, undefined, { environment: env })
+    const response = await state.run({ productId: publishedProduct.id })
+    assert.equal(response.status, 503)
+    assert.equal(response.headers.get('cache-control'), 'private, no-store')
+    assert.equal(state.orders.length, 0)
+    assert.equal(state.sessions.length, 0)
+  }
+})
+
+test('an explicit digital opt-in opens the digital checkout path with a live credential', async () => {
+  const state = productFixture([makeProduct('digital', 'coach-a', 29)], null, null, [], null, null, undefined, {
+    environment: {
+      NEXT_PUBLIC_SUPABASE_URL: 'https://example.supabase.co',
+      STRIPE_SECRET_KEY: 'rk_live_synthetic',
+      ARDORE_DIGITAL_PURCHASES_ENABLED: 'true',
+    },
+  })
+  assert.equal((await state.run({ productId: 'digital' })).status, 200)
+  assert.equal(state.sessions.length, 1)
+  assert.equal(state.sessions[0].mode, 'payment')
+  assert.equal(state.orders[0].livemode, true)
+})
+
+test('the digital checkout refuses non-digital catalog entries even in a mixed cart', async () => {
+  const state = productFixture([
+    makeProduct('digital', 'coach-a', 29),
+    { ...makeProduct('coaching', 'coach-a', 59), type: 'coaching' },
+  ])
+  const response = await state.run({ items: [{ productId: 'digital' }, { productId: 'coaching' }] })
+  assert.equal(response.status, 409)
+  assert.equal(state.orders.length, 0)
+  assert.equal(state.sessions.length, 0)
+})
 
 test('missing or inaccessible product IDs cannot enter paid entitlement metadata', async () => {
   const state = productFixture([makeProduct('visible', 'coach-a', 1)])

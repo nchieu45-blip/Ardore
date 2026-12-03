@@ -2,7 +2,10 @@ import { ArrowRight } from 'lucide-react'
 import Link from 'next/link'
 import AccordionItem from '@/components/ui/AccordionItem'
 
-export default function HomeFaq({ launchPaused }: { launchPaused: boolean }) {
+export default function HomeFaq({ launchPaused, digitalPurchasesOpen }: {
+  launchPaused: boolean
+  digitalPurchasesOpen: boolean
+}) {
   const questions = [
     {
       question: 'Wie läuft ein Online-Coaching ab?',
@@ -20,7 +23,9 @@ export default function HomeFaq({ launchPaused }: { launchPaused: boolean }) {
     },
     {
       question: 'Wie bezahle ich?',
-      answer: launchPaused
+      answer: launchPaused && digitalPurchasesOpen
+        ? 'Digitale Produkte bezahlst du einmalig über Stripe. Neue Abos und Coaching-Buchungen sind vorübergehend pausiert.'
+        : launchPaused
         ? 'Zahlungen über Ardore sind vorübergehend pausiert. Sobald du wieder buchen oder kaufen kannst, siehst du die verfügbaren Zahlungsarten beim Bezahlen über Stripe.'
         : 'Du bezahlst kostenpflichtige Angebote über Stripe. Welche Zahlungsarten für dein Angebot verfügbar sind, siehst du beim Bezahlen.',
     },

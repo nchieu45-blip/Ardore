@@ -24,7 +24,7 @@ interface DiscountResult {
   savingsCents: number
 }
 
-export default function CartDrawer() {
+export default function CartDrawer({ digitalPurchasesOpen }: { digitalPurchasesOpen: boolean }) {
   const [open,              setOpen]              = useState(false)
   const [items,             setItems]             = useState<CartItem[]>([])
   const [loading,           setLoading]           = useState(false)
@@ -46,6 +46,7 @@ export default function CartDrawer() {
   }, [])
 
   useEffect(() => {
+    if (!digitalPurchasesOpen) return
     let active = true
     let generation = 0
     async function synchronize() {
@@ -61,7 +62,7 @@ export default function CartDrawer() {
     window.addEventListener('focus', synchronize)
     const { data: { subscription } } = createClient().auth.onAuthStateChange(() => { void synchronize() })
     return () => { active = false; window.removeEventListener('focus', synchronize); subscription.unsubscribe() }
-  }, [])
+  }, [digitalPurchasesOpen])
 
   useEffect(() => {
     if (!open) return
@@ -122,7 +123,7 @@ export default function CartDrawer() {
 
   // Check for automatic discounts whenever cart items change
   const checkAutoDiscount = useCallback(async (cartItems: CartItem[]) => {
-    if (cartItems.length === 0) { setAutoDiscount(null); return }
+    if (!digitalPurchasesOpen || cartItems.length === 0) { setAutoDiscount(null); return }
     const creatorIds = [...new Set(cartItems.map(i => i.creatorId))]
     if (creatorIds.length !== 1) { setAutoDiscount(null); return }
     const totalCents = cartItems.reduce((sum, i) => sum + Math.round(i.price * 100), 0)
@@ -139,7 +140,7 @@ export default function CartDrawer() {
     } catch {
       setAutoDiscount(null)
     }
-  }, [])
+  }, [digitalPurchasesOpen])
 
   useEffect(() => {
     checkAutoDiscount(items) // eslint-disable-line react-hooks/set-state-in-effect
@@ -193,7 +194,8 @@ export default function CartDrawer() {
   const DIGITAL_TYPES     = new Set(['pdf', 'video', 'course', 'image'])
   const hasDigital        = items.some(i => DIGITAL_TYPES.has(i.type))
   const belowMinimum = totalCents > 0 && totalCents < 50
-  const checkoutDisabled  = loading || !singleCreator || cartTooLarge || (hasDigital && !withdrawalConsent) || belowMinimum
+  const checkoutDisabled  = !digitalPurchasesOpen || loading || !singleCreator || cartTooLarge
+    || (hasDigital && !withdrawalConsent) || belowMinimum
 
   async function handleCheckout() {
     if (checkoutDisabled) return
@@ -346,7 +348,7 @@ export default function CartDrawer() {
             )}
 
             {/* Voucher code input — only for single-creator carts */}
-            {singleCreator && !autoDiscount && (
+            {digitalPurchasesOpen && singleCreator && !autoDiscount && (
               <div className="space-y-1.5">
                 {codeDiscount ? (
                   <div className="flex items-center justify-between text-xs">
@@ -417,7 +419,7 @@ export default function CartDrawer() {
 
             <p className="text-sm text-muted">Endpreis · Einmalzahlung</p>
 
-            {hasDigital && (
+            {digitalPurchasesOpen && hasDigital && (
               <label className="flex min-h-11 items-start gap-3 cursor-pointer group py-2">
                 <input
                   type="checkbox"
@@ -431,9 +433,9 @@ export default function CartDrawer() {
               </label>
             )}
 
-            {!singleCreator && <p role="alert" className="rounded-xl bg-red-50 px-3 py-2 text-sm text-red-700">{MIXED_CART_MESSAGE} Entferne die Produkte der anderen Coaches, um fortzufahren.</p>}
-            {cartTooLarge && <p role="alert" className="rounded-xl bg-red-50 px-3 py-2 text-sm text-red-700">Entferne Artikel, bis höchstens {MAX_CART_ITEMS} Produkte im Warenkorb liegen.</p>}
-            {belowMinimum && <p role="alert" className="rounded-xl bg-red-50 px-3 py-2 text-xs text-red-700">Der Betrag nach Rabatt muss 0 € oder mindestens 0,50 € betragen. Bitte ändere deinen Warenkorb oder wähle einen anderen Rabatt.</p>}
+            {digitalPurchasesOpen && !singleCreator && <p role="alert" className="rounded-xl bg-red-50 px-3 py-2 text-sm text-red-700">{MIXED_CART_MESSAGE} Entferne die Produkte der anderen Coaches, um fortzufahren.</p>}
+            {digitalPurchasesOpen && cartTooLarge && <p role="alert" className="rounded-xl bg-red-50 px-3 py-2 text-sm text-red-700">Entferne Artikel, bis höchstens {MAX_CART_ITEMS} Produkte im Warenkorb liegen.</p>}
+            {digitalPurchasesOpen && belowMinimum && <p role="alert" className="rounded-xl bg-red-50 px-3 py-2 text-xs text-red-700">Der Betrag nach Rabatt muss 0 € oder mindestens 0,50 € betragen. Bitte ändere deinen Warenkorb oder wähle einen anderen Rabatt.</p>}
             {checkoutError && (
               <div role="alert" className="flex items-start gap-2 rounded-xl bg-red-50 px-3 py-2 text-xs text-red-700">
                 <AlertCircle className="mt-0.5 h-3.5 w-3.5 flex-shrink-0" />
@@ -441,17 +443,21 @@ export default function CartDrawer() {
               </div>
             )}
 
-            <button
-              onClick={handleCheckout}
-              disabled={checkoutDisabled}
-              className="button-base button-primary w-full min-h-12 font-semibold"
-            >
-              {loading ? (
-                <span className="h-4 w-4 border-2 border-white/30 border-t-white rounded-full animate-spin" />
-              ) : (
-                <>{checkoutError ? 'Erneut versuchen' : 'Zur Kasse'} <ArrowRight className="h-4 w-4" /></>
-              )}
-            </button>
+            {digitalPurchasesOpen ? (
+              <button
+                onClick={handleCheckout}
+                disabled={checkoutDisabled}
+                className="button-base button-primary w-full min-h-12 font-semibold"
+              >
+                {loading ? (
+                  <span className="h-4 w-4 border-2 border-white/30 border-t-white rounded-full animate-spin" />
+                ) : (
+                  <>{checkoutError ? 'Erneut versuchen' : 'Zur Kasse'} <ArrowRight className="h-4 w-4" /></>
+                )}
+              </button>
+            ) : (
+              <p className="text-sm text-muted">Digitale Käufe sind vorübergehend pausiert.</p>
+            )}
 
             <button onClick={clearCart} className="button-base w-full text-center text-sm text-muted hover:text-red-600">
               Warenkorb leeren

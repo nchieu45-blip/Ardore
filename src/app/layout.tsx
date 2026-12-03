@@ -10,7 +10,7 @@ import CartDrawer from '@/components/CartDrawer'
 import SessionGuard from '@/components/SessionGuard'
 import InteractionMode from '@/components/InteractionMode'
 import { createClient } from '@/lib/supabase/server'
-import { isLaunchPaused } from '@/lib/launch-pause'
+import { areDigitalPurchasesOpen, isLaunchPaused } from '@/lib/launch-pause'
 
 const geistSans = Geist({
   variable: '--font-geist-sans',
@@ -55,6 +55,7 @@ export default async function RootLayout({
   children: React.ReactNode
 }) {
   const launchPaused = isLaunchPaused()
+  const digitalPurchasesOpen = areDigitalPurchasesOpen()
   let profile = null
   let creatorSlug: string | null = null
   try {
@@ -89,7 +90,11 @@ export default async function RootLayout({
         {launchPaused && (
           <aside id="start-pausiert" aria-label="Hinweis zum Start" className="scroll-mt-16 border-b border-border bg-brand-soft text-foreground">
             <div className="ardore-container py-3 text-sm leading-relaxed">
-              <p><strong>Registrierung ist möglich.</strong> Buchungen und Zahlungen sind vorübergehend pausiert.</p>
+              {digitalPurchasesOpen ? (
+                <p><strong>Digitale Einmalkäufe sind möglich.</strong> Neue Abos und Coaching-Buchungen bleiben pausiert.</p>
+              ) : (
+                <p><strong>Registrierung ist möglich.</strong> Buchungen und Zahlungen sind vorübergehend pausiert.</p>
+              )}
             </div>
           </aside>
         )}
@@ -101,7 +106,7 @@ export default async function RootLayout({
         <Footer />
         <Toaster />
         <CookieBanner />
-        <CartDrawer />
+        <CartDrawer digitalPurchasesOpen={digitalPurchasesOpen} />
         <SessionGuard />
       </body>
     </html>
