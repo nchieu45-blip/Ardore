@@ -40,6 +40,7 @@ test('pause forwards existing customer actions through the session check', async
     ['POST', '/api/account/delete'],
     ['POST', '/api/messages'],
     ['POST', '/api/chat-last-read'],
+    ['POST', '/widerruf'],
   ]
   for (const [method, path] of requests) {
     assert.equal((await app.request(method, path)).headers.get('x-middleware-next'), '1', `${method} ${path}`)
@@ -66,6 +67,7 @@ test('pause blocks booking, checkout and methods outside the customer exceptions
     ['DELETE', `/api/subscriptions/${id}/cancel`],
     ['POST', '/api/messages/archive'],
     ['POST', '/buyer/settings'],
+    ['POST', '/widerruf/sonstiges'],
   ]
   for (const [method, path] of requests) {
     const response = await app.request(method, path)

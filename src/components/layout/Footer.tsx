@@ -33,6 +33,7 @@ export function Footer() {
             <ul className="text-sm">
               <li><Link href="/datenschutz" className="min-h-11 flex items-center py-2 hover:text-white transition-colors">Datenschutz</Link></li>
               <li><Link href="/agb" className="min-h-11 flex items-center py-2 hover:text-white transition-colors">AGB</Link></li>
+              <li><Link href="/widerruf" className="min-h-11 flex items-center py-2 font-semibold text-white hover:underline">Vertrag widerrufen</Link></li>
               <li><Link href="/impressum" className="min-h-11 flex items-center py-2 hover:text-white transition-colors">Impressum</Link></li>
               <li className="[&_button]:min-h-11 [&_button]:max-w-full [&_button]:py-2 [&_button]:text-left [&_button]:break-words"><CookieSettingsButton /></li>
             </ul>
