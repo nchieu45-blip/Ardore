@@ -36,7 +36,7 @@ client-controlled counter and ownership changes while preserving coach edits.
 Verification:
 
 - `node --test scripts/verify-*.mjs`
-- `node scripts/verify-settlement-permissions.mjs --migration=supabase/migrations/20261004170236_discount_redemption_lifecycle.sql --sql`
+- `node scripts/verify-settlement-permissions.mjs --migration=supabase/migrations/20261004173508_discount_redemption_lifecycle.sql --sql`
 - `node scripts/test-synthetic-settlement.mjs --run-production-synthetic --discount-database-only`
 - `node scripts/test-synthetic-settlement.mjs --run-production-synthetic --discount-lifecycle-only`
 

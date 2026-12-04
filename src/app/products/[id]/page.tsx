@@ -20,6 +20,7 @@ import BuyButtonLarge from './BuyButtonLarge'
 import ReviewSection from '@/app/creators/[slug]/ReviewSection'
 import { showSalesCount } from '@/lib/salesCount'
 import { VALID_PURCHASE_STATUS } from '@/lib/purchases'
+import { areDigitalPurchasesOpen } from '@/lib/launch-pause'
 
 type ProductType = 'pdf' | 'video' | 'course' | 'image'
 
@@ -181,14 +182,14 @@ export default async function ProductDetailPage({ params }: { params: Promise<{ 
               <CardContent className="space-y-5">
                 <div>
                   <p className="text-3xl font-semibold tabular-nums tracking-tight text-foreground sm:text-4xl">{formatCurrency(product.price)}</p>
-                  <p className="mt-2 text-sm text-muted">inkl. MwSt. · Einmalzahlung</p>
+                  <p className="mt-2 text-sm text-muted">Endpreis · Einmalzahlung</p>
                 </div>
                 {alreadyOwned ? (
                   <ButtonLink href="/buyer/library" variant="soft" className="w-full">
                     <Check className="h-4 w-4" aria-hidden="true" />
                     {testPurchase ? 'Testkauf in deiner Bibliothek' : 'In deiner Bibliothek'}
                   </ButtonLink>
-                ) : (
+                ) : areDigitalPurchasesOpen() ? (
                   <BuyButtonLarge
                     productId={id}
                     price={product.price}
@@ -200,6 +201,8 @@ export default async function ProductDetailPage({ params }: { params: Promise<{ 
                     creatorSlug={creator.slug}
                     isDemo={creator.is_demo ?? false}
                   />
+                ) : (
+                  <p className="text-sm text-muted">Digitale Käufe sind vorübergehend pausiert.</p>
                 )}
                 <ul className="space-y-3 border-t border-border pt-4">
                   {trust.map(({ icon: Icon, label, sub }) => (

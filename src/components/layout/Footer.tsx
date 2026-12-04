@@ -24,7 +24,7 @@ export function Footer() {
               <li><Link href="/marketplace" className="min-h-11 flex items-center py-2 hover:text-white transition-colors">Marktplatz</Link></li>
               <li><Link href="/coaches" className="min-h-11 flex items-center py-2 hover:text-white transition-colors">Coaches entdecken</Link></li>
               <li><Link href="/landing" className="min-h-11 flex items-center py-2 hover:text-white transition-colors">Für Coaches</Link></li>
-              <li data-requires-open-launch><Link href="/register" className="min-h-11 flex items-center py-2 hover:text-white transition-colors">Registrieren</Link></li>
+              <li><Link href="/register" className="min-h-11 flex items-center py-2 hover:text-white transition-colors">Registrieren</Link></li>
               <li><Link href="/hilfe" className="min-h-11 flex items-center py-2 hover:text-white transition-colors">Hilfe & FAQ</Link></li>
             </ul>
           </div>
@@ -33,6 +33,7 @@ export function Footer() {
             <ul className="text-sm">
               <li><Link href="/datenschutz" className="min-h-11 flex items-center py-2 hover:text-white transition-colors">Datenschutz</Link></li>
               <li><Link href="/agb" className="min-h-11 flex items-center py-2 hover:text-white transition-colors">AGB</Link></li>
+              <li><Link href="/widerruf" className="min-h-11 flex items-center py-2 font-semibold text-white hover:underline">Vertrag widerrufen</Link></li>
               <li><Link href="/impressum" className="min-h-11 flex items-center py-2 hover:text-white transition-colors">Impressum</Link></li>
               <li className="[&_button]:min-h-11 [&_button]:max-w-full [&_button]:py-2 [&_button]:text-left [&_button]:break-words"><CookieSettingsButton /></li>
             </ul>

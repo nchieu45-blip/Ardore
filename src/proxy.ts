@@ -1,7 +1,29 @@
 import { createServerClient } from '@supabase/ssr'
 import { NextResponse, type NextRequest } from 'next/server'
 import { appOrigin } from '@/lib/app-url'
-import { isLaunchPaused } from '@/lib/launch-pause'
+import { areDigitalPurchasesOpen, isLaunchPaused } from '@/lib/launch-pause'
+
+function isExistingCustomerAction(path: string, method: string): boolean {
+  const read = method === 'GET' || method === 'HEAD'
+
+  if (/^\/api\/products\/[^/]+\/download$/.test(path)) return read
+  if (/^\/api\/subscriptions\/[^/]+\/cancel$/.test(path)) return read || method === 'POST'
+
+  return method === 'POST' && (
+    path === '/widerruf' ||
+    path === '/api/account/delete' ||
+    path === '/api/messages' ||
+    path === '/api/chat-last-read'
+  )
+}
+
+function isDigitalPurchaseAction({ nextUrl, method }: NextRequest): boolean {
+  const path = nextUrl.pathname
+  if (path === '/api/stripe/checkout') return method === 'POST'
+  if (method !== 'GET' && method !== 'HEAD') return false
+  if (path === '/api/stripe/purchase-status' || path === '/api/purchases') return true
+  return path === '/api/discounts/validate' && nextUrl.searchParams.get('type') === 'products'
+}
 
 export async function proxy(request: NextRequest) {
   // Config-level redirects in Next.js discard the configured response headers.
@@ -14,14 +36,11 @@ export async function proxy(request: NextRequest) {
 
   const path = request.nextUrl.pathname
   if (isLaunchPaused() && path !== '/api/webhooks/stripe' && !path.startsWith('/api/cron/')) {
-    if (path === '/register' && ['GET', 'HEAD'].includes(request.method)) {
-      return NextResponse.redirect(new URL('/#start-pausiert', appOrigin()), {
-        status: 307,
-        headers: { 'Cache-Control': 'private, no-store' },
-      })
-    }
     const headers = { 'Cache-Control': 'private, no-store' }
-    if (path.startsWith('/api/') || !['GET', 'HEAD'].includes(request.method)) {
+    // Exceptions still go through session refresh and their route-level checks.
+    const blocked = path.startsWith('/api/') || !['GET', 'HEAD'].includes(request.method)
+    const digitalPurchase = isDigitalPurchaseAction(request) && areDigitalPurchasesOpen()
+    if (blocked && !digitalPurchase && !isExistingCustomerAction(path, request.method)) {
       return new NextResponse('Der öffentliche Betrieb pausiert.', { status: 503, headers })
     }
   }

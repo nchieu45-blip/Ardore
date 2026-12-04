@@ -98,9 +98,14 @@ function fixture({
             if (stripeError) throw new Error('Secret Stripe provider detail')
             return { id: 'acct_servercreated', metadata: { ardore_creator_id: metadataCreator }, livemode, closed: v2Closed }
           },
-          async retrieve(id) {
+          async retrieve(id, params) {
+            assert.deepEqual(params, { include: ['configuration.recipient'] })
             if (stripeError) throw new Error('Secret Stripe provider detail')
-            return { id, metadata: { ardore_creator_id: metadataCreator }, livemode, closed: v2Closed, applied_configurations: ['merchant', 'recipient'] }
+            return {
+              id, metadata: { ardore_creator_id: metadataCreator }, livemode, closed: v2Closed,
+              applied_configurations: ['merchant', 'recipient'],
+              configuration: { recipient: { capabilities: { stripe_balance: { stripe_transfers: { status: 'active' } } } } },
+            }
           },
         }, accountLinks: {
           async create(input) {

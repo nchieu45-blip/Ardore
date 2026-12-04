@@ -1,3 +1,5 @@
+import { z } from 'zod'
+import { smallBusinessExemptionNotice } from '@/lib/stripe/small-business-invoice.mjs'
 import { randomUUID } from 'node:crypto'
 import { DiscountError, reserveDiscount, releaseDiscount, allocateDiscount, requireStripeMinimum } from '@/lib/discounts'
 import { NextRequest, NextResponse } from 'next/server'
@@ -7,8 +9,19 @@ import { ConnectReadinessError, requirePublishedCoach, configuredStripeLivemode,
 import { createSettlementOrder, registerSettlementCheckout } from '@/lib/stripe/settlement'
 import { MAX_CART_ITEMS, MIXED_CART_MESSAGE } from '@/lib/cart'
 import { PERMANENT_DIGITAL_TYPES, VALID_PURCHASE_STATUS } from '@/lib/purchases'
+import { areDigitalPurchasesOpen } from '@/lib/launch-pause'
+import { getProductObjectPath } from '@/lib/product-download'
+
+const digitalTypes = new Set<string>(PERMANENT_DIGITAL_TYPES)
+const localSmallBusinessAccounts = z.array(z.string().regex(/^acct_[A-Za-z0-9]+$/))
+const localTaxCodes = z.record(z.string(), z.string().regex(/^txcd_[0-9]{8}$/))
 
 export async function POST(req: NextRequest) {
+  if (!areDigitalPurchasesOpen()) {
+    return NextResponse.json({ error: 'Digitale Käufe sind vorübergehend pausiert.' },
+      { status: 503, headers: { 'Cache-Control': 'private, no-store' } })
+  }
+
   const supabase = await createClient()
   const { data: { user } } = await supabase.auth.getUser()
 
@@ -44,16 +57,17 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: 'Produkte nicht gefunden' }, { status: 404 })
   }
 
-  const permanentIds = products.filter(product => (PERMANENT_DIGITAL_TYPES as readonly string[]).includes(product.type)).map(product => product.id)
-  if (permanentIds.length) {
-    const { data: owned, error } = await supabase.from('purchases').select('product_id')
-      .eq('buyer_id', user.id).eq('payment_status', VALID_PURCHASE_STATUS)
-      .in('product_id', permanentIds)
-      .in('stripe_livemode', configuredStripeLivemode() ? [true] : [true, false])
-    if (error) return NextResponse.json({ error: 'Deine Käufe konnten nicht geprüft werden. Bitte versuche es erneut.' }, { status: 503 })
-    if (owned?.length) return NextResponse.json({ error: 'Dieses digitale Produkt ist bereits in deiner Bibliothek.',
-      ownedProductIds: owned.map(row => row.product_id) }, { status: 409 })
+  if (products.some(product => !digitalTypes.has(product.type))) {
+    return NextResponse.json({ error: 'Dieser Checkout ist nur für digitale Einmalkäufe verfügbar.' }, { status: 409 })
   }
+
+  const { data: owned, error: ownershipError } = await supabase.from('purchases').select('product_id')
+    .eq('buyer_id', user.id).eq('payment_status', VALID_PURCHASE_STATUS)
+    .in('product_id', productIds)
+    .in('stripe_livemode', configuredStripeLivemode() ? [true] : [true, false])
+  if (ownershipError) return NextResponse.json({ error: 'Deine Käufe konnten nicht geprüft werden. Bitte versuche es erneut.' }, { status: 503 })
+  if (owned?.length) return NextResponse.json({ error: 'Dieses digitale Produkt ist bereits in deiner Bibliothek.',
+    ownedProductIds: owned.map(row => row.product_id) }, { status: 409 })
 
   try {
     const visibilityService = await createServiceClient()
@@ -71,18 +85,14 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: 'Demo-Produkte können nicht gekauft werden.' }, { status: 403 })
   }
 
-  const DIGITAL_TYPES = new Set(['pdf', 'video', 'course', 'image'])
-  type ProductWithType = { type: string }
-  const hasDigital = (products as ProductWithType[]).some(p => DIGITAL_TYPES.has(p.type))
-
-  if (hasDigital && !withdrawalConsent) {
+  if (!withdrawalConsent) {
     return NextResponse.json(
       { error: 'Zustimmung zum sofortigen Beginn der Leistung und Widerrufsverzicht fehlt.' },
       { status: 400 }
     )
   }
 
-  const consentTimestamp = hasDigital ? new Date().toISOString() : null
+  const consentTimestamp = new Date().toISOString()
 
   const appUrl = process.env.NEXT_PUBLIC_APP_URL!
 
@@ -118,6 +128,27 @@ export async function POST(req: NextRequest) {
   const totalCents = lineItems.reduce((sum, li) => sum + li.price_data.unit_amount, 0)
 
   const service = await createServiceClient()
+  try {
+    // Keep storage references server-side. Resolve the same paths the buyer's
+    // download will use before reserving discounts or creating an order.
+    const { data: files, error } = await service.from('products')
+      .select('id,file_url').in('id', productIds)
+      .eq('creator_id', creatorIds[0]).eq('is_published', true)
+    if (error) throw error
+    const filePaths = (files ?? []).map(product => getProductObjectPath(product.file_url, creatorIds[0]))
+      .filter(path => path !== null)
+    if (filePaths.length !== productIds.length) {
+      return NextResponse.json({ error: 'Ein Produkt in deinem Warenkorb hat derzeit keine verfügbare Download-Datei.' }, { status: 409 })
+    }
+    const bucket = service.storage.from('products')
+    const checks = await Promise.all(filePaths.map(path => bucket.exists(path)))
+    if (checks.some(check => !check.data)) {
+      return NextResponse.json({ error: 'Ein Produkt in deinem Warenkorb hat derzeit keine verfügbare Download-Datei.' }, { status: 409 })
+    }
+  } catch {
+    return NextResponse.json({ error: 'Die Download-Dateien konnten gerade nicht geprüft werden. Versuche es erneut.' }, { status: 503 })
+  }
+
   const orderId = randomUUID()
   let reservation
   let finalLineItems = lineItems
@@ -137,12 +168,50 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: 'Rabatt konnte nicht geprüft werden.' }, { status: 503 })
   }
   let accountId: string | null = null
+  let sandboxSellerName: string | null = null
+  let taxCodes: string[] | null = null
+  let sandboxSmallBusiness = false
   let livemode = configuredStripeLivemode()
   if (finalTotalCents > 0) {
     try {
       const readiness = await requirePayoutReadyCoach(service, creatorIds[0])
       accountId = readiness.accountId
       livemode = readiness.livemode
+      if (!livemode) {
+        const profile = readiness.account.business_profile
+        const sellerName = profile?.name?.trim() || readiness.v2Account.display_name?.trim()
+        const address = profile?.support_address
+        if (!sellerName || !address?.line1?.trim() || !address.city || !address.postal_code || !address.country) {
+          throw new ConnectReadinessError('connect_account_not_ready')
+        }
+        sandboxSellerName = sellerName
+        if (address.country !== 'DE'
+          || !readiness.account.settings?.invoices?.default_account_tax_ids?.length) {
+          throw new ConnectReadinessError('connect_account_not_ready')
+        }
+
+        // A missing registration alone must never authorize the § 19 exemption.
+        sandboxSmallBusiness = localSmallBusinessAccounts.parse(
+          JSON.parse(process.env.ARDORE_LOCAL_SMALL_BUSINESS_ACCOUNTS ?? '[]'),
+        ).includes(accountId)
+        const scope = { stripeAccount: accountId }
+        const registrations = await stripe.tax.registrations.list({ status: 'active', limit: 100 }, scope)
+        if (sandboxSmallBusiness) {
+          if (registrations.data.length || registrations.has_more) throw new ConnectReadinessError('connect_account_not_ready')
+        } else {
+          // The catalog classification is configured by the operator, never by the buyer.
+          const catalog = localTaxCodes.parse(JSON.parse(process.env.ARDORE_LOCAL_DIGITAL_TAX_CODES ?? '{}'))
+          const codes = productIds.map(id => catalog[id])
+          const settings = await stripe.tax.settings.retrieve({}, scope)
+          if (codes.some(code => !code) || settings.livemode || settings.status !== 'active'
+            || settings.head_office?.address?.country !== 'DE'
+            || !registrations.data.some(registration => !registration.livemode && registration.status === 'active'
+              && registration.country === 'DE' && registration.country_options.de?.type === 'standard')) {
+            throw new ConnectReadinessError('connect_account_not_ready')
+          }
+          taxCodes = codes
+        }
+      }
     } catch (error) {
       if (reservation) await releaseDiscount(service, reservation.id)
       if (error instanceof ConnectReadinessError) return NextResponse.json({ error: error.message }, { status: error.status })
@@ -161,12 +230,15 @@ export async function POST(req: NextRequest) {
       grossCents: finalTotalCents,
       livemode,
       reference: {
+        ...(sandboxSellerName ? { coachIsStripeMerchant: true } : {}),
+        ...(sandboxSmallBusiness ? { coachSmallBusiness: true } : {}),
+        ...(taxCodes ? { coachStripeTax: true } : {}),
         ...(reservation ? { discountRedemptionId: reservation.id } : {}),
         items: productIds.map((productId, index) => ({
           productId, amountCents: finalLineItems[index].price_data.unit_amount,
         })),
         withdrawalConsentAt: consentTimestamp,
-        withdrawalConsentVersion: consentTimestamp ? 'widerruf-v1' : null,
+        withdrawalConsentVersion: 'widerruf-v1',
       },
     })
   } catch {
@@ -180,19 +252,45 @@ export async function POST(req: NextRequest) {
     buyer_id: user.id,
     creator_id: creatorIds[0],
   }
+  const checkoutTaxCodes = taxCodes
   try {
     const session = await stripe.checkout.sessions.create({
       mode: 'payment',
+      ...(!livemode && accountId && sandboxSellerName ? {
+        ...(checkoutTaxCodes ? { automatic_tax: { enabled: true, liability: { type: 'account' as const, account: accountId } } } : {}),
+        billing_address_collection: 'required' as const,
+        customer_creation: 'always' as const,
+        branding_settings: { display_name: sandboxSellerName },
+        custom_text: { submit: { message: [
+          `Du kaufst bei ${sandboxSellerName}. Ardore vermittelt den Kauf.`,
+          ...(sandboxSmallBusiness ? [smallBusinessExemptionNotice, 'Dieser Testcheckout ist für Käuferadressen in Deutschland vorgesehen.'] : []),
+        ].join(' ') } },
+        invoice_creation: { enabled: true, invoice_data: {
+          issuer: { type: 'account', account: accountId },
+          ...(sandboxSmallBusiness ? {
+            footer: smallBusinessExemptionNotice,
+            metadata: { ardore_tax_treatment: 'de_small_business' },
+          } : {}),
+        } },
+      } : {}),
       payment_method_types: ['card'],
       locale: 'de',
       customer_email: user.email,
-      line_items: finalLineItems,
+      line_items: checkoutTaxCodes ? finalLineItems.map((item, index) => ({
+        ...item,
+        price_data: {
+          ...item.price_data,
+          tax_behavior: 'inclusive' as const,
+          product_data: { ...item.price_data.product_data, tax_code: checkoutTaxCodes[index] },
+        },
+      })) : finalLineItems,
       metadata,
       ...(reservation ? { expires_at: Math.floor(new Date(reservation.expires_at).getTime() / 1000) } : {}),
       success_url: `${appUrl}/buyer/library?session_id={CHECKOUT_SESSION_ID}`,
       cancel_url: `${appUrl}/buyer/library?checkout=cancel`,
       ...(finalTotalCents > 0 ? { payment_intent_data: {
         metadata,
+        ...(!livemode && accountId ? { on_behalf_of: accountId } : {}),
         transfer_group: `ardore-order-${order.id}`,
       } } : {}),
     }, { idempotencyKey: `ardore-order-checkout-${order.id}-v1` })

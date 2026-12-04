@@ -1,6 +1,5 @@
--- Apply only after separately verified provider cutover and old-key retirement.
--- This file does not prove external provider state or authorize its own release.
--- Resume existing claims only; retain the closed account-deletion gate.
+-- Resume notification claims after the provider preflight and separate approval.
+-- Account deletion must already be enabled and stays enabled.
 BEGIN;
 SET LOCAL lock_timeout = '5s';
 SET LOCAL statement_timeout = '30s';
@@ -13,9 +12,9 @@ BEGIN
   SELECT enabled,notification_dispatch_paused INTO deletion_enabled,dispatch_paused
     FROM private.account_deletion_release WHERE singleton FOR UPDATE;
   IF NOT FOUND THEN RAISE EXCEPTION 'Release gate missing'; END IF;
-  -- Already resumed (including a fresh install after full activation): no-op.
-  IF NOT dispatch_paused THEN RETURN; END IF;
-  IF deletion_enabled THEN RAISE EXCEPTION 'Account deletion must remain closed'; END IF;
+  IF NOT deletion_enabled OR NOT dispatch_paused THEN
+    RAISE EXCEPTION 'Expected account deletion enabled and notification dispatch paused';
+  END IF;
   IF (SELECT count(*) FROM pg_trigger WHERE NOT tgisinternal AND tgenabled='O'
       AND tgname IN ('require_account_deletion_protocol','reject_legacy_account_row_deletes')) <> 13
     OR NOT EXISTS (SELECT 1 FROM pg_db_role_setting s CROSS JOIN LATERAL unnest(s.setconfig) item
@@ -35,8 +34,13 @@ BEGIN
     RAISE EXCEPTION 'Unresolved notification attempts require provider reconciliation';
   END IF;
   UPDATE private.account_deletion_release SET notification_dispatch_paused=false
-    WHERE singleton AND NOT enabled;
-  IF NOT FOUND THEN RAISE EXCEPTION 'Closed release gate missing'; END IF;
+    WHERE singleton AND enabled AND notification_dispatch_paused;
+  IF NOT FOUND OR NOT EXISTS (
+    SELECT 1 FROM private.account_deletion_release
+    WHERE singleton AND enabled AND NOT notification_dispatch_paused
+  ) THEN
+    RAISE EXCEPTION 'Expected account deletion enabled and notification dispatch resumed';
+  END IF;
 END;
 $$;
 COMMIT;

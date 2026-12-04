@@ -302,7 +302,7 @@ test('client sends server confirmation and synchronously guards repeated deletio
   assert.match(source, /role="alert"/)
 })
 test('Storage migration is a service-only preflight plus private cascade guard, never an Auth data rewrite', () => {
-  const sql = readFileSync(new URL('../supabase/migrations/20261018120029_guard_account_storage_deletion.sql', import.meta.url), 'utf8')
+  const sql = readFileSync(new URL('../supabase/migrations/20261113172746_guard_account_storage_deletion.sql', import.meta.url), 'utf8')
   assert.match(sql, /CREATE FUNCTION public\.account_deletion_storage_clear[\s\S]*?SECURITY INVOKER/)
   assert.match(sql, /REVOKE ALL ON FUNCTION public\.account_deletion_storage_clear\(uuid\) FROM PUBLIC, anon, authenticated/)
   assert.match(sql, /GRANT EXECUTE ON FUNCTION public\.account_deletion_storage_clear\(uuid\) TO service_role/)

@@ -265,6 +265,28 @@ function fixture(options = {}) {
   }
 }
 
+test('sandbox small-business checkout fully refunds a non-German billing address without entitlement or transfer', async () => {
+  const f = fixture({ kind: 'products' })
+  f.order.reference.coachSmallBusiness = true
+  f.session.customer_details = { address: { country: 'AT' } }
+  f.session.total_details = { amount_tax: 0 }
+  f.session.automatic_tax = { enabled: false }
+  let refundsCreated = 0
+  f.provider.refunds.create = async input => {
+    assert.equal(input.charge, f.charge.id)
+    assert.equal(input.amount, 500)
+    refundsCreated++
+    f.refund(input.amount)
+  }
+
+  assert.equal((await f.checkout()).handled, true)
+  assert.equal((await f.checkout()).handled, true)
+  assert.equal(refundsCreated, 1)
+  assert.equal(f.settlement().state, 'refunded')
+  assert.equal(f.calls.entitlements, 0)
+  assert.equal(f.calls.transferPosts.length, 0)
+})
+
 test('captured payment settles exactly one correct coach net and one earnings record', async () => {
   const f = fixture(); await f.record(); await f.record(); await f.settle(); await f.settle()
   assert.equal(f.transfers.size, 1); assert.equal(f.calls.transferPosts.length, 1); assert.equal(f.calls.entitlements, 1)

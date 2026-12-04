@@ -1,3 +1,4 @@
+import { smallBusinessExemptionNotice } from '../src/lib/stripe/small-business-invoice.mjs'
 import { discountReservationFixture } from './fixtures/discount-reservation.mjs'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
@@ -8,7 +9,7 @@ import { connectReadinessFixture } from './fixtures/connect-readiness.mjs'
 
 const require = createRequire(import.meta.url)
 
-function loadRoute(path, overrides) {
+function loadRoute(path, overrides, env = {}) {
   const compiled = ts.transpileModule(readFileSync(new URL(path, import.meta.url), 'utf8'), {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 },
   }).outputText
@@ -16,7 +17,7 @@ function loadRoute(path, overrides) {
   new Function('require', 'exports', 'module', 'process', compiled)(
     name => name in overrides ? overrides[name] : require(name),
     loadedModule.exports, loadedModule,
-    { env: { STRIPE_SECRET_KEY: 'sk_test_synthetic', NEXT_PUBLIC_APP_URL: 'https://www.ardore-health.com' } },
+    { env: { STRIPE_SECRET_KEY: 'sk_test_synthetic', NEXT_PUBLIC_APP_URL: 'https://www.ardore-health.com', ...env } },
   )
   return loadedModule.exports
 }
@@ -24,6 +25,7 @@ function loadRoute(path, overrides) {
 const buyer = { id: 'synthetic-buyer', email: 'delivered@resend.dev' }
 const makeProduct = (id, creatorId, price, published = true) => ({
   id, creator_id: creatorId, price, is_published: published, title: id, type: 'pdf',
+  file_url: `https://synthetic.supabase.co/storage/v1/object/public/products/${creatorId}/${id}.pdf`,
   creator: { is_demo: false, stripe_account_id: null, stripe_account_active: false },
 })
 const makeDiscount = creatorId => ({
@@ -32,7 +34,7 @@ const makeDiscount = creatorId => ({
   target_product_id: null, target_tier_id: null,
 })
 
-function productFixture(products, discount = null, readinessFailure = null, owned = [], ownershipError = null, failure = null) {
+function productFixture(products, discount = null, readinessFailure = null, owned = [], ownershipError = null, failure = null, supportAddress, taxConfig = {}) {
   const releases = []
   const sessions = []
   const sessionOptions = []
@@ -41,6 +43,10 @@ function productFixture(products, discount = null, readinessFailure = null, owne
   const readinessChecks = []
   const database = {
     auth: { getUser: async () => ({ data: { user: buyer } }) },
+    storage: { from: () => ({ async exists() {
+      if (failure === 'storage') throw new Error('synthetic unavailable storage')
+      return { data: failure !== 'missing-file' }
+    } }) },
     from(table) {
       assert.ok(['products', 'discounts', 'purchases'].includes(table))
       const filters = []
@@ -60,30 +66,113 @@ function productFixture(products, discount = null, readinessFailure = null, owne
     },
   }
   const route = loadRoute('../src/app/api/stripe/checkout/route.ts', {
+    '@/lib/product-download': loadRoute('../src/lib/product-download.ts', {}),
+    '@/lib/launch-pause': loadRoute('../src/lib/launch-pause.ts', { 'server-only': {} },
+      taxConfig.environment ?? { NEXT_PUBLIC_SUPABASE_URL: 'http://127.0.0.1:54321' }),
+    '@/lib/stripe/small-business-invoice.mjs': { smallBusinessExemptionNotice },
     '@/lib/discounts': { ...discountReservationFixture(discount), async releaseDiscount(_service, id) { releases.push(id) } },
     '@/lib/cart': loadRoute('../src/lib/cart.ts', {}),
     '@/lib/supabase/server': { createClient: async () => database, createServiceClient: async () => database },
     '@/lib/purchases': loadRoute('../src/lib/purchases.ts', {}),
-    '@/lib/stripe/server': { stripe: { checkout: { sessions: { create: async (data, options) => {
-      sessions.push(data); sessionOptions.push(options)
-      if (failure === 'stripe') throw new Error('synthetic provider timeout')
-      return { id: 'cs_synthetic', url: 'https://checkout.stripe.com/synthetic' }
-    } } } } },
+    '@/lib/stripe/server': { stripe: {
+      checkout: { sessions: { create: async (data, options) => {
+        sessions.push(data); sessionOptions.push(options)
+        if (failure === 'stripe') throw new Error('synthetic provider timeout')
+        return { id: 'cs_synthetic', url: 'https://checkout.stripe.com/synthetic' }
+      } } },
+      tax: {
+        settings: { async retrieve(params, scope) {
+          assert.deepEqual(scope, { stripeAccount: 'acct_syntheticReady' })
+          return { livemode: false, status: 'active', head_office: { address: { country: 'DE' } } }
+        } },
+        registrations: { async list(params, scope) {
+          assert.deepEqual(scope, { stripeAccount: 'acct_syntheticReady' })
+          return { data: taxConfig.registration === false ? [] : [{
+            livemode: false, status: 'active', country: 'DE', country_options: { de: { type: 'standard' } },
+          }] }
+        } },
+      },
+    } },
     '@/lib/stripe/settlement': {
       isRetiredStripeTestEvent: async () => false,
       async createSettlementOrder(input) { assert.equal(input.service, database); orders.push(input); if (failure === 'order') throw new Error('synthetic database failure'); return { id: 'synthetic-order' } },
       async registerSettlementCheckout(input) { assert.equal(input.service, database); registrations.push(input) },
     },
     '@/lib/stripe/platformFee': { calculateArdorePlatformFee: cents => Math.round(cents / 10) },
-    '@/lib/stripe/connect-readiness': connectReadinessFixture({ failure: readinessFailure, onCheck(service, creatorId) {
-      assert.equal(service, database); readinessChecks.push(creatorId)
-    } }),
-  })
+    '@/lib/stripe/connect-readiness': connectReadinessFixture({
+      failure: readinessFailure,
+      supportAddress,
+      livemode: /^(sk|rk)_live_/.test(taxConfig.environment?.STRIPE_SECRET_KEY ?? ''),
+      onCheck(service, creatorId) {
+        assert.equal(service, database); readinessChecks.push(creatorId)
+      },
+    }),
+  }, { ARDORE_LOCAL_DIGITAL_TAX_CODES: JSON.stringify(taxConfig.codes ?? Object.fromEntries(
+    products.map(product => [product.id, 'txcd_10000000']),
+  )), ARDORE_LOCAL_SMALL_BUSINESS_ACCOUNTS: JSON.stringify(taxConfig.smallBusiness ? ['acct_syntheticReady'] : []) })
   return {
     sessions, sessionOptions, orders, registrations, readinessChecks, releases,
     run: body => route.POST({ json: async () => ({ withdrawalConsent: true, ...body }) }),
   }
 }
+
+test('checkout cannot charge for a missing, invalid or unreachable download', async () => {
+  const product = makeProduct('digital', 'coach-a', 29)
+  for (const [result, failure, expected] of [
+    [{ ...product, file_url: null }, null, 409],
+    [{ ...product, file_url: product.file_url.replace('coach-a', 'another-coach') }, null, 409],
+    [product, 'missing-file', 409],
+    [product, 'storage', 503],
+  ]) {
+    const state = productFixture([result], null, null, [], null, failure)
+    assert.equal((await state.run({ productId: product.id })).status, expected)
+    assert.deepEqual(state.orders, [])
+    assert.deepEqual(state.sessions, [])
+  }
+})
+
+test('digital purchases are off by default and opt-in cannot open shared Stripe test mode', async () => {
+  const publishedProduct = makeProduct('digital', 'coach-a', 29)
+  const shared = { NEXT_PUBLIC_SUPABASE_URL: 'https://example.supabase.co' }
+  for (const env of [
+    { ...shared, STRIPE_SECRET_KEY: 'sk_live_synthetic' },
+    { ...shared, STRIPE_SECRET_KEY: 'sk_live_synthetic', ARDORE_DIGITAL_PURCHASES_ENABLED: 'false' },
+    { ...shared, STRIPE_SECRET_KEY: 'sk_live_synthetic', ARDORE_DIGITAL_PURCHASES_ENABLED: 'TRUE' },
+    { ...shared, ARDORE_DIGITAL_PURCHASES_ENABLED: 'true' },
+  ]) {
+    const state = productFixture([publishedProduct], null, null, [], null, null, undefined, { environment: env })
+    const response = await state.run({ productId: publishedProduct.id })
+    assert.equal(response.status, 503)
+    assert.equal(response.headers.get('cache-control'), 'private, no-store')
+    assert.equal(state.orders.length, 0)
+    assert.equal(state.sessions.length, 0)
+  }
+})
+
+test('an explicit digital opt-in opens the digital checkout path with a live credential', async () => {
+  const state = productFixture([makeProduct('digital', 'coach-a', 29)], null, null, [], null, null, undefined, {
+    environment: {
+      NEXT_PUBLIC_SUPABASE_URL: 'https://example.supabase.co',
+      STRIPE_SECRET_KEY: 'rk_live_synthetic',
+      ARDORE_DIGITAL_PURCHASES_ENABLED: 'true',
+    },
+  })
+  assert.equal((await state.run({ productId: 'digital' })).status, 200)
+  assert.equal(state.sessions.length, 1)
+  assert.equal(state.sessions[0].mode, 'payment')
+  assert.equal(state.orders[0].livemode, true)
+})
+
+test('the digital checkout refuses non-digital catalog entries even in a mixed cart', async () => {
+  const state = productFixture([
+    makeProduct('digital', 'coach-a', 29),
+    { ...makeProduct('coaching', 'coach-a', 59), type: 'coaching' },
+  ])
+  const response = await state.run({ items: [{ productId: 'digital' }, { productId: 'coaching' }] })
+  assert.equal(response.status, 409)
+  assert.equal(state.orders.length, 0)
+  assert.equal(state.sessions.length, 0)
+})
 
 test('missing or inaccessible product IDs cannot enter paid entitlement metadata', async () => {
   const state = productFixture([makeProduct('visible', 'coach-a', 1)])
@@ -212,6 +301,15 @@ test('paid product checkout freezes commercial amounts and settles separately to
   assert.deepEqual(state.readinessChecks, ['coach-a'])
   assert.equal(state.sessions[0].payment_intent_data.transfer_data, undefined)
   assert.equal(state.sessions[0].payment_intent_data.application_fee_amount, undefined)
+  assert.equal(state.sessions[0].payment_intent_data.on_behalf_of, 'acct_syntheticReady')
+  assert.deepEqual(state.sessions[0].invoice_creation.invoice_data.issuer, { type: 'account', account: 'acct_syntheticReady' })
+  assert.equal(state.sessions[0].billing_address_collection, 'required')
+  assert.deepEqual(state.sessions[0].automatic_tax, {
+    enabled: true, liability: { type: 'account', account: 'acct_syntheticReady' },
+  })
+  assert.equal(state.sessions[0].line_items[0].price_data.tax_behavior, 'inclusive')
+  assert.equal(state.sessions[0].line_items[0].price_data.product_data.tax_code, 'txcd_10000000')
+  assert.equal(state.sessions[0].branding_settings.display_name, 'Testcoach')
   assert.deepEqual(state.sessions[0].payment_intent_data.metadata, state.sessions[0].metadata)
   assert.equal(state.sessions[0].metadata.ardore_order_id, 'synthetic-order')
   assert.equal(state.sessions[0].payment_intent_data.transfer_group, 'ardore-order-synthetic-order')
@@ -219,9 +317,45 @@ test('paid product checkout freezes commercial amounts and settles separately to
   assert.deepEqual({ ...state.orders[0], service: 'service', reference: { ...state.orders[0].reference, withdrawalConsentAt: 'timestamp' } }, {
     service: 'service', id: state.orders[0].id, kind: 'products', buyerId: buyer.id, creatorId: 'coach-a',
     accountId: 'acct_syntheticReady', grossCents: 2749, livemode: false,
-    reference: { items: [{ productId: 'visible', amountCents: 2749 }], withdrawalConsentAt: 'timestamp', withdrawalConsentVersion: 'widerruf-v1' },
+    reference: { coachIsStripeMerchant: true, coachStripeTax: true, items: [{ productId: 'visible', amountCents: 2749 }], withdrawalConsentAt: 'timestamp', withdrawalConsentVersion: 'widerruf-v1' },
   })
   assert.deepEqual(state.registrations.map(input => ({ orderId: input.orderId, sessionId: input.sessionId })), [{ orderId: 'synthetic-order', sessionId: 'cs_synthetic' }])
+})
+
+test('paid product checkout refuses a missing coach billing address before creating an order', async () => {
+  const state = productFixture([makeProduct('visible', 'coach-a', 27.49)], null, null, [], null, null, null)
+  assert.equal((await state.run({ productId: 'visible' })).status, 409)
+  assert.equal(state.orders.length, 0)
+  assert.equal(state.sessions.length, 0)
+})
+
+for (const taxConfig of [{ codes: {} }, { registration: false }]) {
+  test(`paid sandbox checkout refuses incomplete coach tax setup ${JSON.stringify(taxConfig)}`, async () => {
+    const state = productFixture([makeProduct('visible', 'coach-a', 27.49)], null, null, [], null, null, undefined, taxConfig)
+    assert.equal((await state.run({ productId: 'visible', tax_code: 'txcd_10000000' })).status, 409)
+    assert.equal(state.orders.length, 0)
+    assert.equal(state.sessions.length, 0)
+  })
+}
+
+test('explicitly configured small-business coach issues a tax-exempt invoice with the § 19 notice', async () => {
+  const state = productFixture([makeProduct('visible', 'coach-a', 20)], null, null, [], null, null, undefined,
+    { smallBusiness: true, registration: false, codes: {} })
+  assert.equal((await state.run({ productId: 'visible' })).status, 200)
+  assert.equal(state.orders[0].reference.coachSmallBusiness, true)
+  assert.equal(state.orders[0].reference.coachStripeTax, undefined)
+  assert.equal(state.sessions[0].automatic_tax, undefined)
+  assert.equal(state.sessions[0].line_items[0].price_data.unit_amount, 2000)
+  assert.equal(state.sessions[0].invoice_creation.invoice_data.footer, smallBusinessExemptionNotice)
+  assert.equal(state.sessions[0].invoice_creation.invoice_data.metadata.ardore_tax_treatment, 'de_small_business')
+})
+
+test('conflicting active tax registration blocks the sandbox small-business checkout', async () => {
+  const state = productFixture([makeProduct('visible', 'coach-a', 20)], null, null, [], null, null, undefined,
+    { smallBusiness: true })
+  assert.equal((await state.run({ productId: 'visible' })).status, 409)
+  assert.equal(state.orders.length, 0)
+  assert.equal(state.sessions.length, 0)
 })
 
 test('free coach-priced products do not require payout eligibility or create monetary Stripe fields', async () => {

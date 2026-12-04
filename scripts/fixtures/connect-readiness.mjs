@@ -8,15 +8,22 @@ export class SyntheticConnectReadinessError extends Error {
   }
 }
 
-export function connectReadinessFixture({ failure = null, accountId = 'acct_syntheticReady', onCheck = () => {} } = {}) {
+export function connectReadinessFixture({ failure = null, accountId = 'acct_syntheticReady', livemode = false, onCheck = () => {}, supportAddress = { line1: 'Testweg 1', city: 'Berlin', postal_code: '10115', country: 'DE' } } = {}) {
   return {
     ConnectReadinessError: SyntheticConnectReadinessError,
-    configuredStripeLivemode: () => false,
+    configuredStripeLivemode: () => livemode,
     async requirePublishedCoach() {},
     async requirePayoutReadyCoach(service, creatorId) {
       onCheck(service, creatorId)
       if (failure) throw new SyntheticConnectReadinessError(failure.code, failure.status)
-      return { creatorId, accountId, livemode: false, ready: true }
+      return {
+        creatorId, accountId, livemode, ready: true,
+        account: {
+          business_profile: { support_address: supportAddress },
+          settings: { invoices: { default_account_tax_ids: ['txi_synthetic'] } },
+        },
+        v2Account: { display_name: 'Testcoach' },
+      }
     },
   }
 }

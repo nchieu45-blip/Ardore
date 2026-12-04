@@ -3,6 +3,10 @@ import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import ts from 'typescript'
 
+const recipientConfiguration = status => ({
+  recipient: { capabilities: { stripe_balance: { stripe_transfers: { status } } } },
+})
+
 function fixture(options = {}) {
   const reads = []
   const account = {
@@ -15,6 +19,7 @@ function fixture(options = {}) {
   const v2Account = {
     id: 'acct_synthetic', metadata: { ardore_creator_id: 'synthetic-creator' },
     livemode: false, closed: false, applied_configurations: ['merchant', 'recipient'],
+    configuration: recipientConfiguration('active'),
     ...options.v2Account,
   }
   const provider = {
@@ -23,7 +28,8 @@ function fixture(options = {}) {
       if (options.providerError) throw new Error('Secret provider detail')
       return account
     } },
-    v2: { core: { accounts: { retrieve: async id => {
+    v2: { core: { accounts: { retrieve: async (id, params) => {
+      assert.deepEqual(params, { include: ['configuration.recipient'] })
       reads.push(['stripe-v2', id])
       if (options.v2ProviderError) throw new Error('Secret provider detail')
       return v2Account
@@ -117,6 +123,10 @@ for (const [name, options, code, status] of [
   ['v2 wrong account', { v2Account: { id: 'acct_other' } }, 'connect_account_mismatch', 409],
   ['wrong Stripe mode', { v2Account: { livemode: true } }, 'connect_mode_mismatch', 409],
   ['closed account', { v2Account: { closed: true } }, 'connect_account_not_ready', 409],
+  ['missing recipient configuration despite active v1 transfers', { v2Account: { applied_configurations: ['merchant'], configuration: undefined } }, 'connect_account_not_ready', 409],
+  ['missing v2 capability data despite a recipient configuration', { v2Account: { configuration: {} } }, 'connect_account_not_ready', 409],
+  ['pending recipient transfers despite active v1 transfers', { v2Account: { configuration: recipientConfiguration('pending') } }, 'connect_account_not_ready', 409],
+  ['restricted recipient transfers despite active v1 transfers', { v2Account: { configuration: recipientConfiguration('restricted') } }, 'connect_account_not_ready', 409],
   ['account reassigned during provider read', { reassigned: true }, 'connect_account_mismatch', 409],
   ['association recheck failure', { recheckError: true }, 'creator_unavailable', 503],
   ['association transport failure', { recheckThrows: true }, 'creator_unavailable', 503],

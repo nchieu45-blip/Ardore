@@ -1,5 +1,7 @@
 # PR #7: konkreter Auslieferungs- und Rückfallplan
 
+> Historischer Planungsstand. Die [Produktionshistorie](migrationshistorie.md) enthält die tatsächlich ausgeführten Dateiversionen und die getrennten Freigaben für Kontolöschung und Versand.
+
 Stand: 9. November 2026. Produktionsbasis: main
 `ceea6d43f5aa2a85e9a5fcfeb2f3a201184e26a1` (PR #13, nur Release-Regeln).
 Dieser Ablauf ersetzt die bisherigen nicht erfüllbaren Hostinger-Drain-Gates.
