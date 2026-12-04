@@ -1,6 +1,7 @@
 import { Resend, type CreateEmailOptions, type CreateEmailRequestOptions } from 'resend'
 
 export const FROM = 'Ardore <noreply@ardore-health.com>'
+export const COACHING_REPLY_TO = 'info@ardore-health.com'
 
 let _resend: Resend | null = null
 

@@ -79,9 +79,22 @@ test('confirmation delivery failures cannot roll back or reject an already confi
 test('group email HTML escapes coach-controlled titles/names while plain text preserves literal content',async()=>{
   const templates=load('../src/lib/email/templates.ts',{'@/lib/features':{VIDEO_CALLS_ENABLED:true}})
   const emails=[]
-  const send=load('../src/lib/email/send.ts',{'./index':{FROM:'local@example.test',async sendEmail(args){emails.push(args)}},'./templates':templates})
+  const send=load('../src/lib/email/send.ts',{'./index':{FROM:'local@example.test',COACHING_REPLY_TO:'info@ardore-health.com',async sendEmail(args){emails.push(args)}},'./templates':templates})
   const title='<img src=x onerror="unsafe()"> & Training'
   await send.sendVideoClassConfirmation('buyer@example.test',{classTitle:title,coachName:'<b>Coach</b>',scheduleLabel:'Termin',durationMinutes:60,roomUrl:null,bookingsUrl:'https://www.ardore-health.com/buyer/video-classes'})
   await send.sendVideoClassNewParticipant('coach@example.test',{classTitle:title,coachName:'<b>Coach</b>',participantName:'<script>buyer</script>',scheduleLabel:'Termin',dashboardUrl:'https://www.ardore-health.com/creator/settings/video-classes'})
-  for(const email of emails){assert.doesNotMatch(email.html,/<img src=x|<script>buyer|<b>Coach/);assert.match(email.html,/&lt;img src=x/);assert.ok(email.text.includes(title))}
+  for(const email of emails){assert.equal(email.replyTo,'info@ardore-health.com');assert.doesNotMatch(email.html,/<img src=x|<script>buyer|<b>Coach/);assert.match(email.html,/&lt;img src=x/);assert.ok(email.text.includes(title))}
+})
+
+test('both 1:1 booking confirmations use the Ardore support reply address',async()=>{
+  const send=load('../src/lib/email/send.ts',{
+    './index':{...load('../src/lib/email/index.ts'), async sendEmail(payload){messages.push(payload)}},
+    './templates':{bookingConfirmationHtml:()=>'<p>Fixture</p>',bookingConfirmationText:()=> 'Fixture'},
+  })
+  const messages=[]
+  for(const role of ['buyer','creator']){
+    await send.sendBookingConfirmation(role+'@example.test',{role,coachName:'Test coach'})
+  }
+  assert.equal(messages.length,2)
+  assert.ok(messages.every(message=>message.replyTo==='info@ardore-health.com'))
 })

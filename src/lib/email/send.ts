@@ -1,4 +1,4 @@
-import { sendEmail, FROM } from './index'
+import { COACHING_REPLY_TO, FROM, sendEmail } from './index'
 import {
   purchaseReceiptHtml, purchaseReceiptText, PurchaseReceiptData,
   newSubscriberHtml, newSubscriberText, NewSubscriberData,
@@ -50,6 +50,7 @@ export async function sendBookingConfirmation(to: string, data: BookingConfirmat
     : `Neue Buchung: Session mit ${data.coachName}`
   await sendEmail({
     from: FROM,
+    replyTo: COACHING_REPLY_TO,
     to,
     subject,
     html: bookingConfirmationHtml(data),
@@ -60,6 +61,7 @@ export async function sendBookingConfirmation(to: string, data: BookingConfirmat
 export async function sendSessionReminder(to: string, data: SessionReminderData) {
   await sendEmail({
     from: FROM,
+    replyTo: COACHING_REPLY_TO,
     to,
     subject: `Session-Erinnerung: ${data.minutesUntil <= 60 ? `in ${data.minutesUntil} Min.` : 'morgen'} mit ${data.coachName}`,
     html: sessionReminderHtml(data),
@@ -124,6 +126,7 @@ function groupEmailHtmlText(value: string) {
 export async function sendVideoClassConfirmation(to: string, data: VideoClassConfirmationData) {
   await sendEmail({
     from: FROM,
+    replyTo: COACHING_REPLY_TO,
     to,
     subject: `Du bist angemeldet: ${data.classTitle}`,
     html: videoClassConfirmationHtml({ ...data, classTitle: groupEmailHtmlText(data.classTitle), coachName: groupEmailHtmlText(data.coachName) }),
@@ -134,6 +137,7 @@ export async function sendVideoClassConfirmation(to: string, data: VideoClassCon
 export async function sendVideoClassNewParticipant(to: string, data: VideoClassNewParticipantData) {
   await sendEmail({
     from: FROM,
+    replyTo: COACHING_REPLY_TO,
     to,
     subject: `Neue Anmeldung: ${data.participantName} für „${data.classTitle}"`,
     html: videoClassNewParticipantHtml({ ...data, classTitle: groupEmailHtmlText(data.classTitle), coachName: groupEmailHtmlText(data.coachName), participantName: groupEmailHtmlText(data.participantName) }),
