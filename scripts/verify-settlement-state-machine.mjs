@@ -287,6 +287,29 @@ test('sandbox small-business checkout fully refunds a non-German billing address
   assert.equal(f.calls.transferPosts.length, 0)
 })
 
+test('pilot purchase waits for the correct paid coach invoice before releasing delivery and funds', async () => {
+  const f = fixture({ kind: 'products' })
+  f.order.reference.digitalBillingCountry = 'DE'
+  f.order.reference.digitalInvoiceIssuerName = 'Testcoach'
+  f.order.reference.coachStripeTax = true
+  f.session.customer_details = { address: { country: 'DE' } }
+  f.session.automatic_tax = { enabled: true, status: 'complete',
+    liability: { type: 'account', account: f.order.account_id } }
+  await assert.rejects(f.checkout(), /checkout_coach_invoice_missing/)
+  f.session.invoice = 'in_synthetic'
+  const invoice = { livemode: false, issuer: { type: 'account', account: 'acct_other' }, status: 'paid',
+    currency: 'eur', amount_paid: 500, amount_remaining: 0, account_name: 'Testcoach', customer_address: { country: 'DE' } }
+  f.provider.invoices.retrieve = async () => invoice
+  await assert.rejects(f.checkout(), /checkout_coach_invoice_mismatch/)
+  assert.equal(f.calls.entitlements, 0)
+  assert.equal(f.calls.transferPosts.length, 0)
+  invoice.issuer.account = f.order.account_id
+  await f.checkout()
+  await f.checkout()
+  assert.equal(f.calls.entitlements, 1)
+  assert.equal(f.calls.transferPosts.length, 1)
+})
+
 test('captured payment settles exactly one correct coach net and one earnings record', async () => {
   const f = fixture(); await f.record(); await f.record(); await f.settle(); await f.settle()
   assert.equal(f.transfers.size, 1); assert.equal(f.calls.transferPosts.length, 1); assert.equal(f.calls.entitlements, 1)

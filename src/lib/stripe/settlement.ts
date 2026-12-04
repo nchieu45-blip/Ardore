@@ -552,11 +552,21 @@ export async function reconcileSettlementCheckout({ service, sessionId, provider
   const paymentIntentId = idOf(session.payment_intent)
   assert(paymentIntentId, 'checkout_payment_missing')
   const settlement = await recordSuccessfulSettlement({ service, orderId: order.id, paymentIntentId, sessionId, provider })
-  if (!order.stripe_livemode && order.reference.coachSmallBusiness === true
-    && (session.customer_details?.address?.country !== 'DE' || session.automatic_tax?.enabled
-      || session.total_details?.amount_tax !== 0)) {
+  const germanyPilot = order.kind === 'products' && order.reference.digitalBillingCountry === 'DE'
+  const smallBusiness = order.reference.coachSmallBusiness === true
+  if (((germanyPilot || smallBusiness) && session.customer_details?.address?.country !== 'DE')
+    || (smallBusiness && (session.automatic_tax?.enabled || session.total_details?.amount_tax !== 0))) {
     await refundUnfulfillable(service, settlement, provider)
     return { handled: true }
+  }
+  if (germanyPilot) {
+    const invoiceId = idOf(session.invoice)
+    assert(invoiceId, 'checkout_coach_invoice_missing')
+    const invoice = await provider.invoices.retrieve(invoiceId)
+    assert(invoice.livemode === order.stripe_livemode && invoice.issuer?.type === 'account'
+      && idOf(invoice.issuer.account) === order.account_id && invoice.status === 'paid'
+      && invoice.currency === 'eur' && invoice.amount_paid === order.gross_cents && invoice.amount_remaining === 0
+      && invoice.account_name === order.reference.digitalInvoiceIssuerName && invoice.customer_address?.country === 'DE', 'checkout_coach_invoice_mismatch')
   }
   const { charge } = await capturedPayment(order, paymentIntentId, provider)
   const disputeState = await freshDisputeState(charge, provider)

@@ -15,6 +15,7 @@ export function areDigitalPurchasesOpen(): boolean {
   // opt-in and prevent test purchases against a shared database.
   return !isLaunchPaused() || (
     process.env.ARDORE_DIGITAL_PURCHASES_ENABLED === 'true'
+    && process.env.ARDORE_DIGITAL_DE_RADAR_VERIFIED === 'true'
     && /^(sk|rk)_live_/.test(process.env.STRIPE_SECRET_KEY ?? '')
   )
 }

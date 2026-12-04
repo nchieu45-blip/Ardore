@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { createClient, createServiceClient } from '@/lib/supabase/server'
+import { isLaunchPaused } from '@/lib/launch-pause'
 import { VALID_PURCHASE_STATUS } from '@/lib/purchases'
 import { getProductObjectPath } from '@/lib/product-download'
 
@@ -18,7 +19,8 @@ export async function GET(
     .eq('buyer_id', user.id)
     .eq('product_id', productId)
     .eq('payment_status', VALID_PURCHASE_STATUS)
-    .eq('stripe_livemode', true)
+    .in('stripe_livemode', isLaunchPaused() ? [true] : [true, false])
+    .limit(1)
     .maybeSingle()
 
   if (!purchase) {

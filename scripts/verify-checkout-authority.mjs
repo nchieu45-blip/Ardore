@@ -35,6 +35,7 @@ const makeDiscount = creatorId => ({
 })
 
 function productFixture(products, discount = null, readinessFailure = null, owned = [], ownershipError = null, failure = null, supportAddress, taxConfig = {}) {
+  const livemode = /^(sk|rk)_live_/.test(taxConfig.environment?.STRIPE_SECRET_KEY ?? '')
   const releases = []
   const sessions = []
   const sessionOptions = []
@@ -83,12 +84,12 @@ function productFixture(products, discount = null, readinessFailure = null, owne
       tax: {
         settings: { async retrieve(params, scope) {
           assert.deepEqual(scope, { stripeAccount: 'acct_syntheticReady' })
-          return { livemode: false, status: 'active', head_office: { address: { country: 'DE' } } }
+          return { livemode, status: 'active', head_office: { address: { country: 'DE' } } }
         } },
         registrations: { async list(params, scope) {
           assert.deepEqual(scope, { stripeAccount: 'acct_syntheticReady' })
           return { data: taxConfig.registration === false ? [] : [{
-            livemode: false, status: 'active', country: 'DE', country_options: { de: { type: 'standard' } },
+            livemode, status: 'active', country: 'DE', country_options: { de: { type: 'standard' } },
           }] }
         } },
       },
@@ -102,12 +103,14 @@ function productFixture(products, discount = null, readinessFailure = null, owne
     '@/lib/stripe/connect-readiness': connectReadinessFixture({
       failure: readinessFailure,
       supportAddress,
-      livemode: /^(sk|rk)_live_/.test(taxConfig.environment?.STRIPE_SECRET_KEY ?? ''),
+      livemode,
+      sellerName: 'Testcoach',
       onCheck(service, creatorId) {
         assert.equal(service, database); readinessChecks.push(creatorId)
       },
     }),
-  }, { ARDORE_LOCAL_DIGITAL_TAX_CODES: JSON.stringify(taxConfig.codes ?? Object.fromEntries(
+  }, { ...(taxConfig.billing ? { ARDORE_DIGITAL_COACH_BILLING: JSON.stringify(taxConfig.billing) } : {}),
+    ARDORE_LOCAL_DIGITAL_TAX_CODES: JSON.stringify(taxConfig.codes ?? Object.fromEntries(
     products.map(product => [product.id, 'txcd_10000000']),
   )), ARDORE_LOCAL_SMALL_BUSINESS_ACCOUNTS: JSON.stringify(taxConfig.smallBusiness ? ['acct_syntheticReady'] : []) })
   return {
@@ -149,19 +152,60 @@ test('digital purchases are off by default and opt-in cannot open shared Stripe 
   }
 })
 
-test('an explicit digital opt-in opens the digital checkout path with a live credential', async () => {
-  const state = productFixture([makeProduct('digital', 'coach-a', 29)], null, null, [], null, null, undefined, {
-    environment: {
-      NEXT_PUBLIC_SUPABASE_URL: 'https://example.supabase.co',
-      STRIPE_SECRET_KEY: 'rk_live_synthetic',
-      ARDORE_DIGITAL_PURCHASES_ENABLED: 'true',
-    },
-  })
-  assert.equal((await state.run({ productId: 'digital' })).status, 200)
-  assert.equal(state.sessions.length, 1)
-  assert.equal(state.sessions[0].mode, 'payment')
-  assert.equal(state.orders[0].livemode, true)
+const liveDigitalEnvironment = {
+  NEXT_PUBLIC_SUPABASE_URL: 'https://example.supabase.co',
+  STRIPE_SECRET_KEY: 'rk_live_synthetic',
+  ARDORE_DIGITAL_PURCHASES_ENABLED: 'true',
+  ARDORE_DIGITAL_DE_RADAR_VERIFIED: 'true',
+}
+const liveProduct = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
+const liveCoach = 'acct_syntheticReady'
+const liveCheckout = taxConfig => productFixture([makeProduct(liveProduct, 'coach-a', 29)], null, null,
+  [], null, null, undefined, { environment: liveDigitalEnvironment, ...taxConfig })
+
+test('live opt-in without confirmed Radar protection stays paused', async () => {
+  const state = liveCheckout({ environment: { ...liveDigitalEnvironment, ARDORE_DIGITAL_DE_RADAR_VERIFIED: '' } })
+  assert.equal((await state.run({ productId: liveProduct })).status, 503)
+  assert.equal(state.readinessChecks.length, 0)
+  assert.equal(state.sessions.length, 0)
 })
+
+for (const billing of [undefined, { [liveCoach]: { sellerName: 'Andere Firma', treatment: 'de_small_business' } },
+  { [liveCoach]: { sellerName: 'Testcoach', treatment: 'de_vat', productTaxCodes: {} } }]) {
+  test(`live checkout fails closed without approved coach and product setup ${JSON.stringify(billing)}`, async () => {
+    const state = liveCheckout({ billing })
+    assert.equal((await state.run({ productId: liveProduct })).status, 409)
+    assert.equal(state.orders.length, 0)
+    assert.equal(state.sessions.length, 0)
+  })
+}
+
+for (const treatment of ['de_small_business', 'de_vat']) {
+  test(`live checkout invoices in the approved coach's name using ${treatment}`, async () => {
+    const smallBusiness = treatment === 'de_small_business'
+    const state = liveCheckout({ registration: !smallBusiness, billing: {
+      [liveCoach]: { sellerName: 'Testcoach', treatment,
+        ...(!smallBusiness ? { productTaxCodes: { [liveProduct]: 'txcd_10000000' } } : {}) },
+    } })
+    assert.equal((await state.run({ productId: liveProduct })).status, 200)
+    const [session] = state.sessions
+    assert.equal(session.mode, 'payment')
+    assert.equal(session.billing_address_collection, 'required')
+    assert.equal(session.invoice_creation.invoice_data.issuer.account, liveCoach)
+    assert.equal(session.payment_intent_data.on_behalf_of, liveCoach)
+    assert.equal(session.payment_intent_data.metadata.ardore_digital_billing_country, 'DE')
+    assert.equal(state.orders[0].livemode, true)
+    assert.equal(state.orders[0].reference.digitalBillingCountry, 'DE')
+    if (smallBusiness) {
+      assert.equal(session.invoice_creation.invoice_data.footer, smallBusinessExemptionNotice)
+      assert.equal(session.automatic_tax, undefined)
+    } else {
+      assert.equal(session.automatic_tax.liability.account, liveCoach)
+      assert.equal(session.line_items[0].price_data.tax_behavior, 'inclusive')
+      assert.equal(session.line_items[0].price_data.product_data.tax_code, 'txcd_10000000')
+    }
+  })
+}
 
 test('the digital checkout refuses non-digital catalog entries even in a mixed cart', async () => {
   const state = productFixture([

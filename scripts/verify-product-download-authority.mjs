@@ -12,10 +12,11 @@ const creatorId = '00000000-0000-4000-8000-000000000001'
 const otherCreatorId = '00000000-0000-4000-8000-000000000002'
 const baseUrl = 'https://synthetic.supabase.co/storage/v1/object'
 
-function fixture({ authenticated = true, purchaseFound = true, fileUrl = `${baseUrl}/public/products/${creatorId}/ebook.pdf`, signingError = false } = {}) {
+function fixture({ authenticated = true, purchaseFound = true, isolated = false, fileUrl = `${baseUrl}/public/products/${creatorId}/ebook.pdf`, signingError = false } = {}) {
   const calls = { purchaseFilters: [], productFilters: [], signs: [], serviceClients: 0 }
   const modules = {
     '@/lib/product-download': loadUiComponent('src/lib/product-download.ts'),
+    '@/lib/launch-pause': { isLaunchPaused: () => !isolated },
     '@/lib/purchases': { VALID_PURCHASE_STATUS: 'paid' },
     '@/lib/supabase/server': {
       createClient: async () => ({
@@ -25,6 +26,8 @@ function fixture({ authenticated = true, purchaseFound = true, fileUrl = `${base
           return {
             select(columns) { assert.equal(columns, 'id'); return this },
             eq(column, value) { calls.purchaseFilters.push([column, value]); return this },
+            in(column, values) { calls.purchaseFilters.push([column, values]); return this },
+            limit(count) { assert.equal(count, 1); return this },
             async maybeSingle() { return { data: purchaseFound ? { id: 'trusted-purchase' } : null } },
           }
         },
@@ -73,10 +76,16 @@ test('Download requires a paid live purchase scoped to the authenticated buyer a
   const context = fixture()
   assert.equal((await context.get()).status, 307)
   assert.deepEqual(context.calls.purchaseFilters, [
-    ['buyer_id', 'synthetic-buyer'], ['product_id', 'synthetic-product'], ['payment_status', 'paid'], ['stripe_livemode', true],
+    ['buyer_id', 'synthetic-buyer'], ['product_id', 'synthetic-product'], ['payment_status', 'paid'], ['stripe_livemode', [true]],
   ])
   assert.deepEqual(context.calls.productFilters, [['id', 'synthetic-product']])
   assert.deepEqual(context.calls.signs, [{ path: `${creatorId}/ebook.pdf`, expiry: 60 }])
+})
+
+test('An isolated Stripe and database sandbox can sign downloads for paid Stripe-test purchases', async () => {
+  const context = fixture({ isolated: true })
+  assert.equal((await context.get()).status, 307)
+  assert.deepEqual(context.calls.purchaseFilters.at(-1), ['stripe_livemode', [true, false]])
 })
 
 test('Owner-folder files remain downloadable for all existing public/sign/authenticated URL formats', async () => {
