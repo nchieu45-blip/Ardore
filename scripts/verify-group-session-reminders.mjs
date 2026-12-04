@@ -50,7 +50,7 @@ function fixture(options = {}) {
   const templates = load('src/lib/email/templates.ts', { '@/lib/features': { VIDEO_CALLS_ENABLED:true } })
   const lib = load('src/lib/group-session-reminders.ts', {
     '@/lib/supabase/server': { createServiceClient: async()=>service }, '@/lib/app-url': { appOrigin:()=> 'https://www.ardore-health.com' },
-    '@/lib/email/templates': templates, '@/lib/email': { FROM:'Ardore <noreply@ardore-health.com>', sendEmail:async(payload,options)=>{
+    '@/lib/email/templates': templates, '@/lib/email': { COACHING_REPLY_TO: 'info@ardore-health.com', FROM:'Ardore <noreply@ardore-health.com>', sendEmail:async(payload,options)=>{
       emails.push({payload:structuredClone(payload),options});if(options?.idempotencyKey===undefined)throw Error('Missing provider idempotency');
       if(typeof failure==='function'?failure(payload):failure)throw Error('PRIVATE provider data')
     } },
@@ -60,7 +60,7 @@ function fixture(options = {}) {
 }
 test('participant and coach receive role-specific Berlin occurrence details and protected links',async()=>{
   const f=fixture();const r=await f.run();assert.equal(r.sent,2);assert.equal(r.failed,0);assert.equal(f.emails.length,2)
-  for(const {payload,options}of f.emails){assert.match(payload.subject,/18:00/);assert.match(payload.text,/Europe\/Berlin/);assert.match(payload.text,/45 Minuten/)
+  for(const {payload,options}of f.emails){assert.equal(payload.replyTo,'info@ardore-health.com');assert.match(payload.subject,/18:00/);assert.match(payload.text,/Europe\/Berlin/);assert.match(payload.text,/45 Minuten/)
     assert.match(payload.text,/group-session\/class\?occurrenceStart=2026-10-27T17%3A00%3A00Z/);assert.match(options.idempotencyKey,/^group-reminder\/delivery-/)
     assert.doesNotMatch(payload.html,/<b>buyer|<b>coach/);assert.match(payload.html,/&lt;b&gt;/);assert.doesNotMatch(payload.html,/daily\.co|meeting-token|127\.0\.0\.1/)}
   assert.match(f.emails[0].payload.text,/Gruppencoaching mit Testcoach/);assert.match(f.emails[1].payload.text,/Dein Gruppentermin/)

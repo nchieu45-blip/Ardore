@@ -133,7 +133,7 @@ function fixture(options = {}) {
   const template = name => data => { templates.push({ name, data }); return `${name}:${JSON.stringify(data)}` }
   const modules = {
     '@/lib/supabase/server': { createServiceClient: async () => service },
-    '@/lib/email': { FROM: 'Ardore <noreply@example.test>', sendEmail: async (payload, requestOptions) => {
+    '@/lib/email': { COACHING_REPLY_TO: 'info@ardore-health.com', FROM: 'Ardore <noreply@example.test>', sendEmail: async (payload, requestOptions) => {
       emails.push({ payload, requestOptions })
       if (options.emailGate) await options.emailGate
       if (typeof emailFailure === 'function' ? emailFailure(payload) : emailFailure) throw new Error('PRIVATE provider data')
@@ -182,6 +182,7 @@ test('overlapping 1:1 cron calls send only one email to each role', async () => 
   assert.deepEqual(f.emails.map(({ payload }) => payload.to).sort(),
     ['synthetic-buyer@example.test', 'synthetic-coach@example.test'])
   assert.equal(new Set(f.emails.map(({ requestOptions }) => requestOptions.idempotencyKey)).size, 2)
+  assert.ok(f.emails.every(({ payload }) => payload.replyTo === 'info@ardore-health.com'))
 })
 
 test('buyer email failure does not suppress coach or in-app deliveries and retry sends only failed channel', async () => {

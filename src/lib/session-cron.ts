@@ -3,7 +3,7 @@ import type { CreateEmailOptions } from 'resend'
 import { createServiceClient } from '@/lib/supabase/server'
 import { appOrigin } from '@/lib/app-url'
 import { COACHING_PAYMENT_ELIGIBILITY_FILTER, hasValidCoachingPayment } from '@/lib/coaching-payment'
-import { FROM, sendEmail } from '@/lib/email'
+import { COACHING_REPLY_TO, FROM, sendEmail } from '@/lib/email'
 import {
   sessionReminderHtml, sessionReminderText,
   sessionReviewPromptHtml, sessionReviewPromptText,
@@ -115,7 +115,7 @@ async function payloads(service: Service, booking: Booking, userId: string, kind
       sessionUrl: `${appOrigin()}${link}`, role: isCoach ? 'creator' as const : 'buyer' as const,
       meetingReady: Boolean(meeting),
     }
-    email = { from: FROM, to: data.user.email,
+    email = { from: FROM, replyTo: COACHING_REPLY_TO, to: data.user.email,
       subject: `Session-Erinnerung: ${scheduledDate}, ${scheduledTime} Uhr`,
       html: sessionReminderHtml({ ...details, recipientName: escapeHtml(recipientName), coachName: escapeHtml(otherName) }),
       text: sessionReminderText(details) }

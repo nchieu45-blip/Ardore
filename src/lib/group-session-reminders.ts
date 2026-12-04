@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import type { CreateEmailOptions } from 'resend'
 import { createServiceClient } from '@/lib/supabase/server'
 import { appOrigin } from '@/lib/app-url'
-import { FROM, sendEmail } from '@/lib/email'
+import { COACHING_REPLY_TO, FROM, sendEmail } from '@/lib/email'
 import { groupSessionReminderHtml, groupSessionReminderText } from '@/lib/email/templates'
 import type { SessionCronResult } from '@/lib/session-cron'
 
@@ -40,7 +40,7 @@ async function deliver(service: Service, row: Recipient, result: SessionCronResu
   const details = { recipientName: name, coachName: row.coach_name, classTitle: row.class_title,
     scheduleLabel, durationMinutes: row.duration_minutes, role: row.recipient_role,
     sessionUrl: `${appOrigin()}/group-session/${row.video_class_id}?occurrenceStart=${encodeURIComponent(row.occurrence_start)}` }
-  const payload: CreateEmailOptions = { from: FROM, to: user.data.user.email,
+  const payload: CreateEmailOptions = { from: FROM, replyTo: COACHING_REPLY_TO, to: user.data.user.email,
     subject: `Gruppencoaching-Erinnerung: ${row.class_title} · ${scheduleLabel}`,
     html: groupSessionReminderHtml({ ...details, recipientName: escapeHtml(name),
       coachName: escapeHtml(row.coach_name), classTitle: escapeHtml(row.class_title) }),
