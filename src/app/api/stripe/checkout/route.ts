@@ -14,7 +14,13 @@ import { getProductObjectPath } from '@/lib/product-download'
 
 const digitalTypes = new Set<string>(PERMANENT_DIGITAL_TYPES)
 const localSmallBusinessAccounts = z.array(z.string().regex(/^acct_[A-Za-z0-9]+$/))
-const localTaxCodes = z.record(z.string(), z.string().regex(/^txcd_[0-9]{8}$/))
+const digitalTaxCode = z.string().regex(/^txcd_[0-9]{8}$/)
+const digitalTaxCodes = z.record(z.string(), digitalTaxCode)
+const digitalCoachBilling = z.record(z.string().regex(/^acct_[A-Za-z0-9]+$/), z.discriminatedUnion('treatment', [
+  z.strictObject({ treatment: z.literal('de_small_business'), sellerName: z.string().trim().min(1) }),
+  z.strictObject({ treatment: z.literal('de_vat'), sellerName: z.string().trim().min(1),
+    productTaxCodes: z.record(z.string().uuid(), digitalTaxCode.refine(code => code !== 'txcd_00000000')) }),
+]))
 
 export async function POST(req: NextRequest) {
   if (!areDigitalPurchasesOpen()) {
@@ -168,49 +174,49 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: 'Rabatt konnte nicht geprüft werden.' }, { status: 503 })
   }
   let accountId: string | null = null
-  let sandboxSellerName: string | null = null
+  let sellerName: string | null = null
   let taxCodes: string[] | null = null
-  let sandboxSmallBusiness = false
+  let smallBusiness = false
   let livemode = configuredStripeLivemode()
+  // Use the same approved-policy path in Ardore Local when a sandbox policy is supplied.
+  const billingPolicy = process.env.ARDORE_DIGITAL_COACH_BILLING
+  const germanyPilot = livemode || billingPolicy !== undefined
   if (finalTotalCents > 0) {
     try {
       const readiness = await requirePayoutReadyCoach(service, creatorIds[0])
       accountId = readiness.accountId
       livemode = readiness.livemode
-      if (!livemode) {
-        const profile = readiness.account.business_profile
-        const sellerName = profile?.name?.trim() || readiness.v2Account.display_name?.trim()
-        const address = profile?.support_address
-        if (!sellerName || !address?.line1?.trim() || !address.city || !address.postal_code || !address.country) {
-          throw new ConnectReadinessError('connect_account_not_ready')
-        }
-        sandboxSellerName = sellerName
-        if (address.country !== 'DE'
-          || !readiness.account.settings?.invoices?.default_account_tax_ids?.length) {
-          throw new ConnectReadinessError('connect_account_not_ready')
-        }
+      const profile = readiness.account.business_profile
+      const profileName = profile?.name?.trim() || readiness.v2Account.display_name?.trim()
+      const address = profile?.support_address
+      const approved = germanyPilot ? digitalCoachBilling.parse(JSON.parse(billingPolicy ?? '{}'))[accountId] : undefined
+      sellerName = profileName || null
+      if (!sellerName || !address?.line1?.trim() || !address.city?.trim() || !address.postal_code?.trim()
+        || address.country !== 'DE' || !readiness.account.settings?.invoices?.default_account_tax_ids?.length
+        || (germanyPilot && (!approved || profileName !== approved.sellerName))) {
+        throw new ConnectReadinessError('connect_account_not_ready')
+      }
 
-        // A missing registration alone must never authorize the § 19 exemption.
-        sandboxSmallBusiness = localSmallBusinessAccounts.parse(
-          JSON.parse(process.env.ARDORE_LOCAL_SMALL_BUSINESS_ACCOUNTS ?? '[]'),
-        ).includes(accountId)
-        const scope = { stripeAccount: accountId }
-        const registrations = await stripe.tax.registrations.list({ status: 'active', limit: 100 }, scope)
-        if (sandboxSmallBusiness) {
-          if (registrations.data.length || registrations.has_more) throw new ConnectReadinessError('connect_account_not_ready')
-        } else {
-          // The catalog classification is configured by the operator, never by the buyer.
-          const catalog = localTaxCodes.parse(JSON.parse(process.env.ARDORE_LOCAL_DIGITAL_TAX_CODES ?? '{}'))
-          const codes = productIds.map(id => catalog[id])
-          const settings = await stripe.tax.settings.retrieve({}, scope)
-          if (codes.some(code => !code) || settings.livemode || settings.status !== 'active'
-            || settings.head_office?.address?.country !== 'DE'
-            || !registrations.data.some(registration => !registration.livemode && registration.status === 'active'
-              && registration.country === 'DE' && registration.country_options.de?.type === 'standard')) {
-            throw new ConnectReadinessError('connect_account_not_ready')
-          }
-          taxCodes = codes
+      // A missing registration alone must never authorize the § 19 exemption.
+      smallBusiness = approved ? approved.treatment === 'de_small_business' : localSmallBusinessAccounts.parse(
+        JSON.parse(process.env.ARDORE_LOCAL_SMALL_BUSINESS_ACCOUNTS ?? '[]'),
+      ).includes(accountId)
+      const scope = { stripeAccount: accountId }
+      const registrations = await stripe.tax.registrations.list({ status: 'active', limit: 100 }, scope)
+      if (smallBusiness) {
+        if (registrations.data.length || registrations.has_more) throw new ConnectReadinessError('connect_account_not_ready')
+      } else {
+        const catalog = approved?.treatment === 'de_vat' ? approved.productTaxCodes
+          : digitalTaxCodes.parse(JSON.parse(process.env.ARDORE_LOCAL_DIGITAL_TAX_CODES ?? '{}'))
+        const codes = productIds.map(id => catalog[id])
+        const settings = await stripe.tax.settings.retrieve({}, scope)
+        if (codes.some(code => !code) || settings.livemode !== livemode || settings.status !== 'active'
+          || settings.head_office?.address?.country !== 'DE'
+          || !registrations.data.some(registration => registration.livemode === livemode && registration.status === 'active'
+            && registration.country === 'DE' && registration.country_options.de?.type === 'standard')) {
+          throw new ConnectReadinessError('connect_account_not_ready')
         }
+        taxCodes = codes
       }
     } catch (error) {
       if (reservation) await releaseDiscount(service, reservation.id)
@@ -230,8 +236,9 @@ export async function POST(req: NextRequest) {
       grossCents: finalTotalCents,
       livemode,
       reference: {
-        ...(sandboxSellerName ? { coachIsStripeMerchant: true } : {}),
-        ...(sandboxSmallBusiness ? { coachSmallBusiness: true } : {}),
+        ...(sellerName ? { coachIsStripeMerchant: true } : {}),
+        ...(sellerName && germanyPilot ? { digitalBillingCountry: 'DE', digitalInvoiceIssuerName: sellerName } : {}),
+        ...(smallBusiness ? { coachSmallBusiness: true } : {}),
         ...(taxCodes ? { coachStripeTax: true } : {}),
         ...(reservation ? { discountRedemptionId: reservation.id } : {}),
         items: productIds.map((productId, index) => ({
@@ -251,23 +258,25 @@ export async function POST(req: NextRequest) {
     ardore_order_id: order.id,
     buyer_id: user.id,
     creator_id: creatorIds[0],
+    ...(sellerName && germanyPilot ? { ardore_digital_billing_country: 'DE' } : {}),
   }
   const checkoutTaxCodes = taxCodes
   try {
     const session = await stripe.checkout.sessions.create({
       mode: 'payment',
-      ...(!livemode && accountId && sandboxSellerName ? {
+      ...(accountId && sellerName ? {
         ...(checkoutTaxCodes ? { automatic_tax: { enabled: true, liability: { type: 'account' as const, account: accountId } } } : {}),
         billing_address_collection: 'required' as const,
         customer_creation: 'always' as const,
-        branding_settings: { display_name: sandboxSellerName },
+        branding_settings: { display_name: sellerName },
         custom_text: { submit: { message: [
-          `Du kaufst bei ${sandboxSellerName}. Ardore vermittelt den Kauf.`,
-          ...(sandboxSmallBusiness ? [smallBusinessExemptionNotice, 'Dieser Testcheckout ist für Käuferadressen in Deutschland vorgesehen.'] : []),
+          `Du kaufst bei ${sellerName}. Ardore vermittelt den Kauf.`,
+          ...(smallBusiness ? [smallBusinessExemptionNotice] : []),
+          ...(germanyPilot || smallBusiness ? ['Für diesen Kauf ist eine Rechnungsadresse in Deutschland erforderlich.'] : []),
         ].join(' ') } },
         invoice_creation: { enabled: true, invoice_data: {
           issuer: { type: 'account', account: accountId },
-          ...(sandboxSmallBusiness ? {
+          ...(smallBusiness ? {
             footer: smallBusinessExemptionNotice,
             metadata: { ardore_tax_treatment: 'de_small_business' },
           } : {}),
@@ -290,7 +299,7 @@ export async function POST(req: NextRequest) {
       cancel_url: `${appUrl}/buyer/library?checkout=cancel`,
       ...(finalTotalCents > 0 ? { payment_intent_data: {
         metadata,
-        ...(!livemode && accountId ? { on_behalf_of: accountId } : {}),
+        ...(accountId ? { on_behalf_of: accountId } : {}),
         transfer_group: `ardore-order-${order.id}`,
       } } : {}),
     }, { idempotencyKey: `ardore-order-checkout-${order.id}-v1` })

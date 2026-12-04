@@ -72,3 +72,82 @@ an die gesperrten Abo- und Coaching-Routen. Tritt beim Start ein Problem auf,
 den Einmalkauf-Schalter deaktivieren. Bereits geöffnete Checkout-Sessions
 können bis zum Ablauf noch abgeschlossen werden. Den Status bestehender
 Käufe, Widerrufe und Downloads weiterhin überwachen.
+
+## Stripe für den ersten Verkauf einrichten
+
+Der vorbereitete Checkout setzt für den Start Kundenrechnungsadressen in
+Deutschland, Euro, Kartenzahlung und einen Coach pro Warenkorb voraus. Vor der
+Freigabe steuerlich klären, wer bei digitalen Leistungen als Leistender gilt
+(§ 3 Abs. 11a UStG), ob Ardore im Namen des Coaches abrechnen darf und wie der
+Vertriebsumfang, die Rechnungsadressen und der nötige Nachweis des Kundenorts
+festgelegt werden dürfen. Stripe Connect bestimmt diese Fragen nicht.
+
+1. Ardore als Betreiber in Stripe Live verifizieren. Connect sowie den
+   signierten Plattform-Webhook und die eingeschränkten Live-Zugangsdaten
+   nach bestehender Betriebsdokumentation einrichten. Die Verkaufspause bleibt
+   während der Einrichtung aktiv.
+2. Für jeden zum Start zugelassenen Coach das verbundene Konto, Kartenannahme,
+   Transfers und Auszahlungen prüfen. In dessen Stripe-Konto den rechtlichen
+   Namen, die vollständige deutsche Geschäftsanschrift und die passende,
+   standardmäßig auf Rechnungen angezeigte Steuernummer oder USt-IdNr.
+   hinterlegen. Die Angaben anhand eines erzeugten PDFs prüfen.
+3. Bei Regelbesteuerung im Coach-Konto Stripe Tax mit deutscher Betriebsadresse
+   und aktiver deutscher Standard-Registrierung einrichten. Je Download den
+   zum Produkt passenden Stripe-Steuercode festlegen. Der hinterlegte Endpreis
+   enthält die Umsatzsteuer. Für bestätigte Kleinunternehmer nach § 19 bleibt
+   das Coach-Konto ohne aktive Steuerregistrierung in Stripe Tax. Der Checkout
+   zeigt den Befreiungshinweis und setzt ihn auf die Rechnung.
+4. Auf Ardore das bestätigte Steuerprofil als serverseitiges JSON in
+   `ARDORE_DIGITAL_COACH_BILLING` eintragen. Schlüssel ist die Stripe-Konto-ID
+   des Coaches. `sellerName` muss dem in Stripe für Käufer angezeigten Namen
+   entsprechen. Ist im Geschäftsprofil kein Name gesetzt, verwendet Stripe
+   den Anzeigenamen des verbundenen Kontos. `productTaxCodes` ordnet bei Regelbesteuerung Ardore-Produkt-IDs
+   den geprüften Stripe-Codes zu. In Ardore Local kann dieselbe Struktur mit
+   Testkonten hinterlegt werden. Schema-Beispiel mit fiktiven Kennungen
+
+   ```json
+   {
+     "acct_BeispielVAT": {
+       "treatment": "de_vat",
+       "sellerName": "Beispiel Coaching GmbH",
+       "productTaxCodes": { "8c9fb63f-cd9e-4e8d-a423-a5a18eec80e4": "txcd_10000000" }
+     },
+     "acct_Beispiel19": {
+       "treatment": "de_small_business",
+       "sellerName": "Erika Beispiel"
+     }
+   }
+   ```
+
+5. Wenn der Vertriebsumfang bestätigt ist, in Radar auf dem Plattformkonto
+   für den markierten Checkout Zahlungen mit fehlender oder
+   abweichender Rechnungsadresse blockieren. Vorgesehene Regel
+
+   ```text
+   Block if ::ardore_digital_billing_country:: = 'DE' AND (is_missing(:billing_address_country:) OR :billing_address_country: != 'DE')
+   ```
+
+   Im Stripe-Testmodus mit deutscher, abweichender und fehlender Adresse
+   belegen, dass die Regel für diese Checkout-Zahlungen greift und durch keine
+   Allow-Regel ausgehebelt wird. Die freigegebene Regel im vorgesehenen
+   Live-Konto kontrollieren und erst dann `ARDORE_DIGITAL_DE_RADAR_VERIFIED=true`
+   setzen. Diese Variable bestätigt eine Betriebsprüfung. Die Anwendung kann
+   darüber den Zustand der Dashboard-Regel nicht abfragen.
+6. Bei der Abnahme beide Steuerprofile durchspielen. Checkout, Rechnung,
+   Zahlungsbeleg, Download und Webhook gemeinsam prüfen. Rückzahlungen als
+   Korrekturbeleg zur ursprünglichen Rechnung in Stripe erfassen. Bei § 19
+   den Befreiungshinweis auch im Korrekturbeleg aufnehmen. Eine bereits separat
+   ausgelöste Rückzahlung beim Erstellen des Belegs zuordnen und kein zweites
+   Mal erstatten. In Ardore den Korrekturbeleg und die Rückbuchung des
+   Coach-Anteils prüfen. Automatisch kompensierte Grenzfälle (z. B. eine
+   fehlende Rechnungsadresse trotz Radar) ebenfalls auf einen nötigen
+   Korrekturbeleg prüfen.
+7. Nach Abschluss der Betriebsabnahme `ARDORE_DIGITAL_PURCHASES_ENABLED=true`
+   für den Einmalkauf separat freigeben. Solange einer der beiden Schalter
+   fehlt, bleibt der digitale Live-Checkout geschlossen.
+
+Quellen: [§ 3 UStG](https://www.gesetze-im-internet.de/ustg_1980/__3.html),
+[§ 34a UStDV](https://www.gesetze-im-internet.de/ustdv_1980/__34a.html),
+[Stripe Tax für Plattformen](https://docs.stripe.com/tax/tax-for-platforms),
+[Radar-Regelreferenz](https://docs.stripe.com/radar/rules/reference),
+[Radar-Adressattribute](https://docs.stripe.com/radar/rules/supported-attributes#addresses).
