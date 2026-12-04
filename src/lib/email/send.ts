@@ -14,14 +14,14 @@ import {
   videoClassNewParticipantHtml, videoClassNewParticipantText, VideoClassNewParticipantData,
 } from './templates'
 
-export async function sendPurchaseReceipt(to: string, data: PurchaseReceiptData) {
+export async function sendPurchaseReceipt(to: string, data: PurchaseReceiptData, idempotencyKey?: string) {
   await sendEmail({
     from: FROM,
     to,
     subject: `Kaufbestätigung: ${data.productTitle}`,
     html: purchaseReceiptHtml(data),
     text: purchaseReceiptText(data),
-  })
+  }, idempotencyKey ? { idempotencyKey } : undefined)
 }
 
 export async function sendNewSubscriberNotification(to: string, data: NewSubscriberData) {

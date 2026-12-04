@@ -25,6 +25,7 @@ type Action = { id: string; settlement_id: string; kind: string; target_cents: n
   idempotency_key: string; stripe_object_id: string | null; request_started_at: string; uncertain: boolean }
 export type SettlementFulfillmentResult = {
   handled: boolean; newlyFulfilled?: boolean; kind?: Kind; buyerId?: string; creatorId?: string;
+  purchaseReceiptOrderId?: string;
   items?: { productId: string; amountCents: number }[]; tierId?: string; withdrawalConsentAt?: string;
   notifySubscriber?: boolean; subscriptionMonthlyCents?: number; retryNeeded?: boolean;
 }
@@ -510,6 +511,7 @@ function fulfillmentResult(order: SettlementOrder, result: { newly_fulfilled?: b
   return { handled: true, kind: order.kind, newlyFulfilled: result.newly_fulfilled === true,
     buyerId: order.buyer_id, creatorId: order.creator_id,
     ...(order.kind === 'products' ? { items: order.reference.items as { productId: string; amountCents: number }[],
+      ...(order.stripe_livemode ? { purchaseReceiptOrderId: order.id } : {}),
       withdrawalConsentAt: typeof order.reference.withdrawalConsentAt === 'string' ? order.reference.withdrawalConsentAt : undefined } : {}),
     ...(order.kind === 'subscription' ? { tierId: String(order.reference.tierId), subscriptionMonthlyCents: order.gross_cents, notifySubscriber: result.is_new_subscription === true } : {}) }
 }

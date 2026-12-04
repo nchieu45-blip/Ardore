@@ -4,6 +4,7 @@ import { createRequire } from 'node:module'
 import { test } from 'node:test'
 import ts from 'typescript'
 import { loadUiComponent } from './fixtures/load-ui-component.mjs'
+import { NextResponse } from 'next/server.js'
 
 const require = createRequire(import.meta.url)
 const source = readFileSync(new URL('../src/app/api/webhooks/stripe/route.ts', import.meta.url), 'utf8')
@@ -29,6 +30,8 @@ test('purchase confirmation links the withdrawal form and safely renders custome
 
 function fixture(duplicate = false, { settlementResult = null, eventType = 'checkout.session.completed', resultFailure = false } = {}) {
   const receipts = []
+  const afterResponse = []
+  const queuedDeliveries = []
   const reconciliationCalls = []
   let claimToken
   let completed = 0
@@ -77,6 +80,11 @@ function fixture(duplicate = false, { settlementResult = null, eventType = 'chec
     },
   }
   const overrides = {
+    'next/server': { NextResponse, after: callback => afterResponse.push(callback) },
+    '@/lib/digital-purchase-receipts': { deliverDigitalPurchaseReceiptsForOrder: async (service, id) => {
+      assert.equal(service, database)
+      queuedDeliveries.push(id)
+    } },
     '@/lib/stripe/server': { stripe: { webhooks: { constructEvent: () => event } } },
     '@/lib/supabase/server': { createServiceClient: async () => database },
     '@/lib/email/send': {
@@ -118,12 +126,26 @@ function fixture(duplicate = false, { settlementResult = null, eventType = 'chec
     { env: { STRIPE_SECRET_KEY: 'sk_test_synthetic', NEXT_PUBLIC_APP_URL: 'https://www.ardore-health.com' } },
   )
   return {
-    receipts, reconciliationCalls,
+    receipts, reconciliationCalls, queuedDeliveries, afterResponse,
     purchases: () => savedPurchases,
     completed: () => completed,
     run: () => loadedModule.exports.POST({ text: async () => '{}', headers: new Headers({ 'stripe-signature': 'synthetic' }) }),
   }
 }
+
+test('a fulfilled live order schedules its durable receipt after returning to the provider', async () => {
+  const state = fixture(false, { settlementResult: {
+    handled: true, newlyFulfilled: true, kind: 'products', buyerId: 'synthetic-buyer',
+    purchaseReceiptOrderId: 'stored-order', items: [{ productId: 'product-a', amountCents: 8000 }],
+  } })
+  assert.equal((await state.run()).status, 200)
+  assert.equal(state.completed(), 1)
+  assert.deepEqual(state.receipts, [])
+  assert.deepEqual(state.queuedDeliveries, [])
+  assert.equal(state.afterResponse.length, 1)
+  await state.afterResponse[0]()
+  assert.deepEqual(state.queuedDeliveries, ['stored-order'])
+})
 
 test('discounted unequal-price purchases have receipts matching the saved per-product amounts', async () => {
   const state = fixture()

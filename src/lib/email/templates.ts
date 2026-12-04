@@ -49,6 +49,7 @@ export interface PurchaseReceiptData {
   amountPaid: number
   creatorName: string
   libraryUrl: string
+  orderReference?: string
   withdrawalConsentAt?: string  // ISO timestamp; present for digital content purchases
 }
 
@@ -85,6 +86,7 @@ export function purchaseReceiptHtml(d: PurchaseReceiptData) {
         <td style="font-size:14px;font-weight:700;color:#16a34a;text-align:right;">${amount}</td>
       </tr>
     </table>
+    ${d.orderReference ? `<p style="font-size:13px;color:#6b7280;overflow-wrap:anywhere;">Bestellnummer ${escapeEmailHtml(d.orderReference)}</p>` : ''}
     <p style="text-align:center;margin:0 0 20px;">${button(escapeEmailHtml(d.libraryUrl), 'Zur Bibliothek →')}</p>
     <p style="font-size:12px;color:#9ca3af;text-align:center;margin:0;">
       <a href="${escapeEmailHtml(APP_URL)}/hilfe">Hilfe zum Kauf</a> · <a href="${escapeEmailHtml(APP_URL)}/widerruf">Vertrag widerrufen</a>
@@ -100,7 +102,8 @@ export function purchaseReceiptText(d: PurchaseReceiptData) {
   const consentLine = consentDate
     ? `\n\n---\nBestätigung deiner Zustimmung zur sofortigen Bereitstellung (§ 356 Abs. 6 BGB)\nDu hast am ${consentDate} Uhr ausdrücklich zugestimmt, dass mit der Ausführung des Vertrags vor Ablauf der Widerrufsfrist begonnen wird, und bestätigt, dass du dein Widerrufsrecht verlierst, sobald die Bereitstellung der digitalen Inhalte begonnen hat.`
     : ''
-  return `Hallo ${d.buyerName},\n\nDu hast erfolgreich "${d.productTitle}" von ${d.creatorName} für ${d.amountPaid.toFixed(2)} € gekauft.\n\nZur Bibliothek: ${d.libraryUrl}\nHilfe zum Kauf: ${APP_URL}/hilfe\nVertrag widerrufen: ${APP_URL}/widerruf${consentLine}\n\n– Das Ardore-Team`
+  const reference = d.orderReference ? `\nBestellnummer ${d.orderReference}` : ''
+  return `Hallo ${d.buyerName},\n\nDu hast erfolgreich "${d.productTitle}" von ${d.creatorName} für ${d.amountPaid.toFixed(2)} € gekauft.${reference}\n\nZur Bibliothek: ${d.libraryUrl}\nHilfe zum Kauf: ${APP_URL}/hilfe\nVertrag widerrufen: ${APP_URL}/widerruf${consentLine}\n\n– Das Ardore-Team`
 }
 
 // ─── New subscriber notification ────────────────────────────────────────────

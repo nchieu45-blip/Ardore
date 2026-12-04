@@ -15,10 +15,27 @@ Umgebungen bleibt `ARDORE_DIGITAL_PURCHASES_ENABLED` bis zur Freigabe ungesetzt.
 | Widerruf | Der Link bleibt auch bei pausierten Verkäufen erreichbar. Eine Testmeldung wird in der Datenbank erfasst, die Eingangsbestätigung kommt an, und der Support kann den Vorgang anhand der Nummer bearbeiten. |
 | Abrechnung | Als eigener Freigabeschritt nach Gründung und Klärung des Steuer- und Rechnungsmodells. Einmalkauf, Belege, vollständige und teilweise Erstattung und Rückbuchung des Coach-Anteils werden für die vorgesehene Konfiguration abgenommen. |
 
-Die aktuelle Kaufbestätigung referenziert die Zustimmung zur sofortigen
+Die Kaufbestätigung enthält die Bestellnummer und die Zustimmung zur sofortigen
 Bereitstellung und verlinkt den Widerruf. Die finalen Pflichtinformationen
 und die betrieblich nachgewiesene Zustellung bei einem Kauf stehen separat
 zur Abnahme. Eine erfolgreiche CI gilt als technische Prüfung dieses Branches.
+
+## Kaufbestätigungen
+
+Vor der Veröffentlichung die Migration `20261204104842_digital_purchase_receipts.sql`
+getrennt freigeben. Eine bestätigte neue digitale Live-Bestellung speichert
+die Mailaufträge zusammen mit der Freischaltung in der Bibliothek. Der Versand
+nutzt die bestätigte Adresse des Käuferkontos. Preis, Produkttitel und Anzeigename
+des Anbieters stammen aus dem beim Kauf festgehaltenen Datenstand.
+
+Der geplante Job wiederholt fehlgeschlagene Versuche mit derselben Versand-ID.
+Er macht offene Fälle nach 20 Stunden zur manuellen Bearbeitung sichtbar.
+Ändert sich die bestätigte Empfängeradresse vor einer Wiederholung, prüft
+der Support die Zustellung. Die für die Wiederholung gespeicherten
+Empfängerdaten werden nach erfolgreichem Versand geleert. Bei manueller
+Bearbeitung den Versand oder die Klärung dokumentieren und die temporären
+Empfängerdaten entfernen. Die Migration legt keine Mailaufträge für frühere
+Bestellungen an.
 
 ## Widerrufe im Betrieb
 
