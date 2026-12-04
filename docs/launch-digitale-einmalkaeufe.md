@@ -42,8 +42,9 @@ Bestellungen an.
 1. Die Migration `20261203220750_digital_withdrawal_requests.sql` zuerst in
    einer isolierten Datenbank abnehmen. Die Anwendung in Produktion erst nach
    separater Freigabe der Migration und ihrer Anwendung veröffentlichen.
-2. Für den bestehenden Mailversand die interne Funktionsadresse
-   `ARDORE_WITHDRAWAL_SUPPORT_EMAIL` eintragen. Das betriebliche Postfach
+2. Der bestehende Mailversand verwendet als Standard `ardore.health@gmail.com`.
+   Bei einem Wechsel `ARDORE_WITHDRAWAL_SUPPORT_EMAIL` auf die neue
+   interne Funktionsadresse setzen. Das betriebliche Postfach
    erhält nur die Vorgangsnummer und Eingangszeit, die Inhaltsdaten bleiben
    in der zugriffsgeschützten Tabelle `public.digital_withdrawal_requests`.
 3. Die Bestätigung an den Käufer enthält seine Erklärung, seine Eingabedaten

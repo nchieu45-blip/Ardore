@@ -57,7 +57,12 @@ test('a failed database write keeps the form at review with its stable request I
   assert.notEqual((await submit(result, form('edit'))).id, fields.id)
 })
 
-test('a mail error preserves receipt of the withdrawal and delivery is retried with the same idempotency key', async () => {
+test('a mail error preserves the withdrawal and the support inbox is notified only once', async t => {
+  const configuredInbox = process.env.ARDORE_WITHDRAWAL_SUPPORT_EMAIL
+  delete process.env.ARDORE_WITHDRAWAL_SUPPORT_EMAIL
+  t.after(() => {
+    if (configuredInbox !== undefined) process.env.ARDORE_WITHDRAWAL_SUPPORT_EMAIL = configuredInbox
+  })
   const emails = []
   const writes = []
   const entry = {
@@ -79,7 +84,7 @@ test('a mail error preserves receipt of the withdrawal and delivery is retried w
           return {
             eq() { return this }, lte() { return this }, or() { return this },
             select() { return this }, maybeSingle: async () => ({ data: entry }),
-            is: async () => ({ error: null }),
+            is: async () => { Object.assign(entry, values); return { error: null } },
           }
         },
         select(_columns, options) {
@@ -103,11 +108,16 @@ test('a mail error preserves receipt of the withdrawal and delivery is retried w
   const saved = await mod.acceptDigitalWithdrawal(service, fields)
   assert.equal(saved.id, fields.id)
   assert.equal(saved.buyer_delivery_at, null)
-  assert.deepEqual(await mod.retryDigitalWithdrawalMail(service), { attempted: 1, pending: 1, manual: 1 })
+  assert.deepEqual(await mod.retryDigitalWithdrawalMail(service), { attempted: 1, pending: 0, manual: 1 })
   const buyerEmails = emails.filter(({ payload }) => payload.to === fields.contactEmail)
   assert.equal(buyerEmails.length, 2)
   assert.deepEqual(buyerEmails[0].options, buyerEmails[1].options)
   assert.match(buyerEmails[1].payload.text, /Trainingsplan vom 2. Dezember/)
   assert.match(buyerEmails[1].payload.text, /Hiermit widerrufe ich/)
+  const supportEmails = emails.filter(({ payload }) => payload.to === 'ardore.health@gmail.com')
+  assert.equal(supportEmails.length, 1)
+  assert.match(supportEmails[0].payload.text, new RegExp(fields.id))
+  assert.ok(!supportEmails[0].payload.text.includes(fields.contactEmail))
+  assert.ok(!supportEmails[0].payload.text.includes(fields.contractReference))
   assert.ok(writes.some(write => write.buyer_delivery_at))
 })

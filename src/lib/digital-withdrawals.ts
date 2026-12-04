@@ -82,7 +82,7 @@ async function deliverWithdrawalMail(service: SupabaseClient, entry: WithdrawalR
     ].join('\n'))
   }
   if (!supportDelivery) {
-    const inbox = z.email().safeParse(process.env.ARDORE_WITHDRAWAL_SUPPORT_EMAIL)
+    const inbox = z.email().safeParse(process.env.ARDORE_WITHDRAWAL_SUPPORT_EMAIL ?? 'ardore.health@gmail.com')
     if (inbox.success) supportDelivery = await sendAndRecord(
       'support_delivery_at', inbox.data, 'Ardore · Widerruf zur Bearbeitung',
       `Eingang: ${received}\nVorgangsnummer: ${claim.id}\n\nBitte prüfe den Vorgang im geschützten Datenbankbereich.`,
