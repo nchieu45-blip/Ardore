@@ -10,6 +10,7 @@ function isExistingCustomerAction(path: string, method: string): boolean {
   if (/^\/api\/subscriptions\/[^/]+\/cancel$/.test(path)) return read || method === 'POST'
 
   return method === 'POST' && (
+    path === '/widerruf' ||
     path === '/api/account/delete' ||
     path === '/api/messages' ||
     path === '/api/chat-last-read'

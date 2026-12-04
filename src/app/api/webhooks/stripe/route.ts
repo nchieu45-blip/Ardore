@@ -1,4 +1,4 @@
-import { NextRequest, NextResponse } from 'next/server'
+import { after, NextRequest, NextResponse } from 'next/server'
 import { stripe } from '@/lib/stripe/server'
 import { createServiceClient } from '@/lib/supabase/server'
 import { sendPurchaseReceipt } from '@/lib/email/send'
@@ -428,6 +428,7 @@ type SettlementFulfillment = {
   notifySubscriber?: boolean
   subscriptionMonthlyCents?: number
   retryNeeded?: boolean
+  purchaseReceiptOrderId?: string
   items?: { productId: string; amountCents: number }[]
   withdrawalConsentAt?: string | null
 }
@@ -449,7 +450,22 @@ async function notifySettlementFulfillment(
     await notifyNewSubscriber(supabase, result.buyerId, result.creatorId, result.tierId, result.subscriptionMonthlyCents)
     return
   }
-  if (result.kind !== 'products' || !result.items?.length) return
+  if (result.kind !== 'products') return
+  const purchaseReceiptOrderId = result.purchaseReceiptOrderId
+  if (purchaseReceiptOrderId) {
+    // The order and its receipt queue committed together. A failed immediate
+    // delivery stays pending for the scheduled worker.
+    after(async () => {
+      try {
+        const { deliverDigitalPurchaseReceiptsForOrder } = await import('@/lib/digital-purchase-receipts')
+        await deliverDigitalPurchaseReceiptsForOrder(supabase, purchaseReceiptOrderId)
+      } catch {
+        console.error('digital_purchase_receipt_immediate_delivery_failed')
+      }
+    })
+    return
+  }
+  if (!result.items?.length) return
   const [buyerRes, productsRes] = await Promise.all([
     supabase.auth.admin.getUserById(result.buyerId),
     supabase.from('products').select('id, title, creator:creator_profiles(display_name)')
