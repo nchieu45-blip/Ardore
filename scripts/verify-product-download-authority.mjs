@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { test } from 'node:test'
 import ts from 'typescript'
+import { loadUiComponent } from './fixtures/load-ui-component.mjs'
 
 const require = createRequire(import.meta.url)
 const source = readFileSync(new URL('../src/app/api/products/[id]/download/route.ts', import.meta.url), 'utf8')
@@ -14,6 +15,7 @@ const baseUrl = 'https://synthetic.supabase.co/storage/v1/object'
 function fixture({ authenticated = true, purchaseFound = true, fileUrl = `${baseUrl}/public/products/${creatorId}/ebook.pdf`, signingError = false } = {}) {
   const calls = { purchaseFilters: [], productFilters: [], signs: [], serviceClients: 0 }
   const modules = {
+    '@/lib/product-download': loadUiComponent('src/lib/product-download.ts'),
     '@/lib/purchases': { VALID_PURCHASE_STATUS: 'paid' },
     '@/lib/supabase/server': {
       createClient: async () => ({
