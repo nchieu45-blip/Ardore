@@ -13,13 +13,14 @@ export async function GET(
   const { data: { user } } = await supabase.auth.getUser()
   if (!user) return NextResponse.json({ error: 'Nicht angemeldet' }, { status: 401 })
 
+  const allowTestDownloads = !isLaunchPaused()
   const { data: purchase } = await supabase
     .from('purchases')
     .select('id')
     .eq('buyer_id', user.id)
     .eq('product_id', productId)
     .eq('payment_status', VALID_PURCHASE_STATUS)
-    .in('stripe_livemode', isLaunchPaused() ? [true] : [true, false])
+    .in('stripe_livemode', allowTestDownloads ? [true, false] : [true])
     .limit(1)
     .maybeSingle()
 
@@ -42,7 +43,7 @@ export async function GET(
     return NextResponse.json({ error: 'Ungültiger Dateipfad' }, { status: 500 })
   }
 
-  const { data, error } = await service.storage.from('products').createSignedUrl(objectPath, 60)
+  const { data, error } = await service.storage.from('products').createSignedUrl(objectPath, 60, allowTestDownloads ? { download: true } : undefined)
   if (error || !data?.signedUrl) {
     return NextResponse.json({ error: 'Download konnte nicht erstellt werden' }, { status: 500 })
   }
