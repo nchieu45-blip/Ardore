@@ -48,8 +48,8 @@ function fixture({ authenticated = true, purchaseFound = true, isolated = false,
             from(bucket) {
               assert.equal(bucket, 'products')
               return {
-                async createSignedUrl(path, expiry) {
-                  calls.signs.push({ path, expiry })
+                async createSignedUrl(path, expiry, options) {
+                  calls.signs.push({ path, expiry, options })
                   return signingError
                     ? { data: null, error: { message: 'Secret storage failure' } }
                     : { data: { signedUrl: 'https://synthetic.supabase.co/storage/v1/object/sign/products/synthetic?token=synthetic' }, error: null }
@@ -79,20 +79,21 @@ test('Download requires a paid live purchase scoped to the authenticated buyer a
     ['buyer_id', 'synthetic-buyer'], ['product_id', 'synthetic-product'], ['payment_status', 'paid'], ['stripe_livemode', [true]],
   ])
   assert.deepEqual(context.calls.productFilters, [['id', 'synthetic-product']])
-  assert.deepEqual(context.calls.signs, [{ path: `${creatorId}/ebook.pdf`, expiry: 60 }])
+  assert.deepEqual(context.calls.signs, [{ path: `${creatorId}/ebook.pdf`, expiry: 60, options: undefined }])
 })
 
 test('An isolated Stripe and database sandbox can sign downloads for paid Stripe-test purchases', async () => {
   const context = fixture({ isolated: true })
   assert.equal((await context.get()).status, 307)
   assert.deepEqual(context.calls.purchaseFilters.at(-1), ['stripe_livemode', [true, false]])
+  assert.deepEqual(context.calls.signs[0].options, { download: true })
 })
 
 test('Owner-folder files remain downloadable for all existing public/sign/authenticated URL formats', async () => {
   for (const format of ['public', 'sign', 'authenticated']) {
     const context = fixture({ fileUrl: `${baseUrl}/${format}/products/${creatorId}/nested/Mein%20Yoga%20Buch.pdf?token=old` })
     assert.equal((await context.get()).status, 307)
-    assert.deepEqual(context.calls.signs, [{ path: `${creatorId}/nested/Mein Yoga Buch.pdf`, expiry: 60 }])
+    assert.deepEqual(context.calls.signs, [{ path: `${creatorId}/nested/Mein Yoga Buch.pdf`, expiry: 60, options: undefined }])
   }
 })
 

@@ -6,6 +6,8 @@ import { VALID_PURCHASE_STATUS } from '@/lib/purchases'
 import { Card, CardContent } from '@/components/ui/Card'
 import { Badge } from '@/components/ui/Badge'
 import { Button } from '@/components/ui/Button'
+import { buttonStyles } from '@/components/ui/button-styles'
+import { isLaunchPaused } from '@/lib/launch-pause'
 import { formatDate } from '@/lib/utils'
 import { FileText, Video, BookOpen, Download, Image as ImageIcon } from 'lucide-react'
 
@@ -24,14 +26,14 @@ export default async function BuyerLibraryPage({ searchParams }: { searchParams:
   const { data: { user } } = await supabase.auth.getUser()
   if (!user) redirect('/login?redirect=' + encodeURIComponent('/buyer/library' + (query.session_id ? `?session_id=${encodeURIComponent(query.session_id)}` : '')))
 
-  const testMode = process.env.STRIPE_SECRET_KEY?.startsWith('sk_test_') === true
+  const allowTestDownloads = !isLaunchPaused()
 
   const { data: purchases, error } = await supabase
     .from('purchases')
     .select('*, product:products(id, title, type, description, file_url, creator:creator_profiles(display_name, slug))')
     .eq('buyer_id', user.id)
     .eq('payment_status', VALID_PURCHASE_STATUS)
-    .in('stripe_livemode', testMode ? [true, false] : [true])
+    .in('stripe_livemode', allowTestDownloads ? [true, false] : [true])
     .order('created_at', { ascending: false })
 
   const purchaseList = purchases ?? []
@@ -102,12 +104,11 @@ export default async function BuyerLibraryPage({ searchParams }: { searchParams:
                       <p className="text-sm text-gray-500 mt-1 line-clamp-2">{product.description}</p>
                     )}
                   </div>
-                  {product.file_url && purchase.stripe_livemode === true && (
-                    <a href={`/api/products/${product.id}/download`} target="_blank" rel="noopener noreferrer">
-                      <Button variant="outline" size="sm">
-                        <Download className="h-4 w-4" />
-                        Herunterladen
-                      </Button>
+                  {product.file_url && (
+                    <a href={`/api/products/${product.id}/download`} target="_blank" rel="noopener noreferrer"
+                      className={buttonStyles({ variant: 'outline', size: 'sm' })}>
+                      <Download className="h-4 w-4" aria-hidden="true" />
+                      Herunterladen
                     </a>
                   )}
                 </CardContent>

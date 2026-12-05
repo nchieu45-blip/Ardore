@@ -7,6 +7,10 @@ const heroVariants = ["mobile", "desktop"].filter(variant =>
   ["webm", "mp4"].every(ext => existsSync(join(process.cwd(), "public/media/hero", `${variant}.${ext}`)))
 );
 
+const localSupabase = process.env.NODE_ENV === 'development'
+  ? /^http:\/\/(127\.0\.0\.1|localhost):(\d+)\/?$/.exec(process.env.NEXT_PUBLIC_SUPABASE_URL ?? '')
+  : null;
+
 const nextConfig: NextConfig = {
   env: { NEXT_PUBLIC_HERO_VARIANTS: heroVariants.join(",") },
   // Shared hosting exposes more CPUs than its process limit can support.
@@ -21,12 +25,21 @@ const nextConfig: NextConfig = {
   },
   images: {
     qualities: [55, 75],
+    // The local optimizer may fetch only configured sources and must not follow redirects.
+    ...(localSupabase ? { dangerouslyAllowLocalIP: true, maximumRedirects: 0 } : {}),
     remotePatterns: [
       {
         protocol: 'https',
         hostname: 'yboeyxqeileicecqpwke.supabase.co',
         pathname: '/storage/v1/object/public/**',
       },
+      ...(localSupabase ? [{
+        protocol: 'http' as const,
+        hostname: localSupabase[1],
+        port: localSupabase[2],
+        pathname: '/storage/v1/object/public/thumbnails/**',
+        search: '',
+      }] : []),
     ],
   },
 };

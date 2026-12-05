@@ -68,7 +68,7 @@ export default function PurchaseConfirmation({ sessionId, returned }: { sessionI
     <section role="status" aria-live="polite" className="mb-6 rounded-xl border border-green-200 bg-green-50 p-4 text-green-950 break-words">
       <h2 className="font-semibold">{title}</h2>
       <p className="mt-1 text-sm">{description}</p>
-      {status?.testMode && <p className="mt-2 text-sm font-medium">Testkauf: Es wurde kein echter Kauf getätigt. Downloads bleiben im Testbetrieb gesperrt.</p>}
+      {status?.testMode && <p className="mt-2 text-sm font-medium">Testkauf: Es wurde kein echter Betrag abgebucht.</p>}
       {error && <p className="mt-2 text-sm">Der Status ist momentan nicht erreichbar. Das bedeutet nicht, dass die Zahlung fehlgeschlagen ist. Bitte nicht erneut kaufen.</p>}
       {loginRequired && <Link className="mt-3 inline-block underline" href={`/login?redirect=${encodeURIComponent(`/buyer/library?session_id=${sessionId}`)}`}>Anmelden und Kauf prüfen</Link>}
       {(error || pollEnded || (!sessionId && returned !== 'cancel')) && (
